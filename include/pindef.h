@@ -17,14 +17,12 @@
   #define led_verte 32
   #define led_rouge 33
   #define led_jaune 2
-  #define led_bleu  3
+  #define led_bleu  13
 
   #define btn_1 34
   #define btn_2 35
   #define btn_3 36
 
   #define buzzer 0
-
-  int pins[] = {32,33,2,3,0};
 
 #endif
