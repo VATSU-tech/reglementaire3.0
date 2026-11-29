@@ -23,6 +23,8 @@
   #define btn_2 35
   #define btn_3 36
 
-  #define buzzer 0
+  #define buzzer 4
+
+  const int pins[] = {led_verte, led_rouge, led_jaune, led_bleu, buzzer};
 
 #endif
