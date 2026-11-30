@@ -1,6 +1,7 @@
 #include "web_server.h"
 
 #include <ArduinoJson.h>
+#include <AsyncJson.h>
 #include <ESPAsyncWebServer.h>
 #include <LittleFS.h>
 
@@ -14,14 +15,6 @@
 
 namespace {
 AsyncWebServer server(80);
-
-bool jsonBody(AsyncWebServerRequest* request, JsonDocument& document) {
-  if (request->hasParam("body", true)) {
-    const String body = request->getParam("body", true)->value();
-    return !deserializeJson(document, body);
-  }
-  return false;
-}
 
 bool authenticated(AsyncWebServerRequest* request) {
   if (Auth::needsForcedChange()) return false;
@@ -40,22 +33,76 @@ void sendJson(AsyncWebServerRequest* request, JsonDocument& document,
 }
 
 void configureApi() {
-  server.on("/api/auth/login", HTTP_POST, [](AsyncWebServerRequest* request) {},
-            nullptr, [](AsyncWebServerRequest* request, uint8_t* data,
-                        size_t len, size_t index, size_t total) {
-              JsonDocument input;
-              JsonDocument output;
-              if (deserializeJson(input, data, len) ||
-                  !Auth::login(input["password"] | "")) {
-                output["ok"] = false;
-                sendJson(request, output, 401);
-                return;
-              }
-              output["ok"] = true;
-              output["token"] = Auth::token();
-              output["forcedChange"] = Auth::needsForcedChange();
-              sendJson(request, output);
-            });
+  server.on("/api/auth/state", HTTP_GET, [](AsyncWebServerRequest* request) {
+    JsonDocument document;
+    document["forcedChange"] = Auth::needsForcedChange();
+    sendJson(request, document);
+  });
+
+  server.on("/api/auth/session", HTTP_GET, [](AsyncWebServerRequest* request) {
+    if (!authenticated(request)) {
+      request->send(401, "application/json",
+                    "{\"ok\":false,\"error\":\"Session invalide\"}");
+      return;
+    }
+    request->send(200, "application/json", "{\"ok\":true}");
+  });
+
+  auto* loginHandler = new AsyncCallbackJsonWebHandler(
+      "/api/auth/login", [](AsyncWebServerRequest* request, JsonVariant& input) {
+        JsonDocument output;
+        const char* password = input["password"] | "";
+        if (!Auth::login(password)) {
+          output["ok"] = false;
+          output["error"] = "Mot de passe incorrect ou acces temporairement bloque";
+          sendJson(request, output, 401);
+          return;
+        }
+        output["ok"] = true;
+        output["token"] = Auth::token();
+        output["forcedChange"] = Auth::needsForcedChange();
+        sendJson(request, output);
+      });
+  loginHandler->setMethod(HTTP_POST);
+  loginHandler->setMaxContentLength(256);
+  server.addHandler(loginHandler);
+
+  auto* passwordHandler = new AsyncCallbackJsonWebHandler(
+      "/api/auth/change-password",
+      [](AsyncWebServerRequest* request, JsonVariant& input) {
+        JsonDocument output;
+        const char* currentPassword = input["currentPassword"] | "";
+        const char* newPassword = input["newPassword"] | "";
+        if (strlen(newPassword) < 8) {
+          output["ok"] = false;
+          output["error"] = "Le nouveau mot de passe doit contenir au moins 8 caracteres";
+          sendJson(request, output, 400);
+          return;
+        }
+        if (!Auth::changePassword(currentPassword, newPassword)) {
+          output["ok"] = false;
+          output["error"] = "Mot de passe actuel incorrect ou sauvegarde impossible";
+          sendJson(request, output, 401);
+          return;
+        }
+        output["ok"] = true;
+        output["token"] = Auth::token();
+        sendJson(request, output);
+      });
+  passwordHandler->setMethod(HTTP_POST);
+  passwordHandler->setMaxContentLength(512);
+  server.addHandler(passwordHandler);
+
+  server.on("/api/auth/logout", HTTP_POST, [](AsyncWebServerRequest* request) {
+    if (!authenticated(request)) {
+      request->send(401, "application/json",
+                    "{\"ok\":false,\"error\":\"Session invalide\"}");
+      return;
+    }
+    const String token = request->getHeader("X-Auth-Token")->value();
+    Auth::logout(token.c_str());
+    request->send(200, "application/json", "{\"ok\":true}");
+  });
 
   server.on("/api/etat", HTTP_GET, [](AsyncWebServerRequest* request) {
     JsonDocument document;
@@ -72,6 +119,11 @@ void configureApi() {
   });
 
   server.on("/api/planning", HTTP_GET, [](AsyncWebServerRequest* request) {
+    if (!authenticated(request)) {
+      request->send(401, "application/json",
+                    "{\"ok\":false,\"error\":\"Authentification requise\"}");
+      return;
+    }
     const Schedule::Snapshot plan = Schedule::getSnapshot();
     JsonDocument document;
     JsonArray events = document.createNestedArray("events");
@@ -97,28 +149,15 @@ void configureApi() {
     sendJson(request, document);
   });
 
-  server.on("/api/planning", HTTP_POST, [](AsyncWebServerRequest* request) {},
-            nullptr, [](AsyncWebServerRequest* request, uint8_t* data,
-                        size_t len, size_t index, size_t total) {
+  auto* planningHandler = new AsyncCallbackJsonWebHandler(
+      "/api/planning", [](AsyncWebServerRequest* request, JsonVariant& document) {
               if (!authenticated(request)) {
                 request->send(401, "application/json",
                               "{\"ok\":false,\"error\":\"Authentification requise\"}");
                 return;
               }
-              if (total > 16384) {
-                request->send(413, "application/json",
-                              "{\"ok\":false,\"error\":\"Planning trop volumineux\"}");
-                return;
-              }
-              JsonDocument document;
-              if (deserializeJson(document, data, len)) {
-                request->send(400, "application/json",
-                              "{\"ok\":false,\"error\":\"JSON invalide\"}");
-                return;
-              }
               Schedule::Snapshot candidate = Schedule::getSnapshot();
               candidate.eventCount = 0;
-              candidate.exceptionCount = 0;
               JsonArray events = document["events"].as<JsonArray>();
               if (events.size() > Schedule::maxEvents) {
                 request->send(400, "application/json",
@@ -138,6 +177,24 @@ void configureApi() {
                     item["pattern"] | static_cast<uint8_t>(Schedule::BellPattern::Short));
               }
               candidate.eventCount = eventIndex;
+              JsonArray exceptions = document["exceptions"].as<JsonArray>();
+              if (exceptions.size() > Schedule::maxExceptions) {
+                request->send(400, "application/json",
+                              "{\"ok\":false,\"error\":\"Nombre d'exceptions depasse\"}");
+                return;
+              }
+              uint8_t exceptionIndex = 0;
+              for (JsonObject item : exceptions) {
+                Schedule::Exception& exception =
+                    candidate.exceptions[exceptionIndex++];
+                exception.enabled = item["enabled"] | false;
+                exception.silent = item["silent"] | false;
+                strlcpy(exception.date, item["date"] | "",
+                        sizeof(exception.date));
+                strlcpy(exception.profile, item["profile"] | "normal",
+                        sizeof(exception.profile));
+              }
+              candidate.exceptionCount = exceptionIndex;
               Schedule::Validation validation;
               if (!Schedule::replaceSchedule(candidate, validation)) {
                 JsonDocument output;
@@ -155,8 +212,16 @@ void configureApi() {
               output["ok"] = true;
               sendJson(request, output);
             });
+  planningHandler->setMethod(HTTP_POST);
+  planningHandler->setMaxContentLength(16384);
+  server.addHandler(planningHandler);
 
   server.on("/api/mode", HTTP_GET, [](AsyncWebServerRequest* request) {
+    if (!authenticated(request)) {
+      request->send(401, "application/json",
+                    "{\"ok\":false,\"error\":\"Authentification requise\"}");
+      return;
+    }
     const Schedule::Snapshot plan = Schedule::getSnapshot();
     JsonDocument document;
     JsonArray modes = document.createNestedArray("modes");
@@ -169,23 +234,11 @@ void configureApi() {
     sendJson(request, document);
   });
 
-  server.on("/api/mode", HTTP_POST, [](AsyncWebServerRequest* request) {},
-            nullptr, [](AsyncWebServerRequest* request, uint8_t* data,
-                        size_t len, size_t index, size_t total) {
+  auto* modeHandler = new AsyncCallbackJsonWebHandler(
+      "/api/mode", [](AsyncWebServerRequest* request, JsonVariant& input) {
               if (!authenticated(request)) {
                 request->send(401, "application/json",
                               "{\"ok\":false,\"error\":\"Authentification requise\"}");
-                return;
-              }
-              if (total > 512) {
-                request->send(413, "application/json",
-                              "{\"ok\":false,\"error\":\"Requete trop volumineuse\"}");
-                return;
-              }
-              JsonDocument input;
-              if (deserializeJson(input, data, len)) {
-                request->send(400, "application/json",
-                              "{\"ok\":false,\"error\":\"JSON invalide\"}");
                 return;
               }
               Schedule::Mode mode;
@@ -216,8 +269,16 @@ void configureApi() {
               output["ok"] = true;
               sendJson(request, output);
             });
+  modeHandler->setMethod(HTTP_POST);
+  modeHandler->setMaxContentLength(512);
+  server.addHandler(modeHandler);
 
   server.on("/api/test", HTTP_POST, [](AsyncWebServerRequest* request) {
+    if (!authenticated(request)) {
+      request->send(401, "application/json",
+                    "{\"ok\":false,\"error\":\"Authentification requise\"}");
+      return;
+    }
     BellEngine::setSimulation(true);
     bool started = BellEngine::requestManual(7);
     BellEngine::setSimulation(false);
@@ -228,6 +289,11 @@ void configureApi() {
   });
 
   server.on("/api/journal", HTTP_GET, [](AsyncWebServerRequest* request) {
+    if (!authenticated(request)) {
+      request->send(401, "application/json",
+                    "{\"ok\":false,\"error\":\"Authentification requise\"}");
+      return;
+    }
     JsonDocument document;
     JsonArray entries = document.createNestedArray("entries");
     char line[180];
