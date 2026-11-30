@@ -1,8 +1,32 @@
 const $ = (selector) => document.querySelector(selector);
-const token = sessionStorage.getItem("authToken") || "";
+let token = sessionStorage.getItem("authToken") || "";
 const sectionNames = ["Maternelle", "Primaire", "Secondaire"];
 
 let planning = { events: [], exceptions: [] };
+
+function setAuthenticated(visible) {
+  $("#auth").hidden = visible;
+  $("#app").hidden = !visible;
+  $("#logout").hidden = !visible;
+}
+
+function showLogin(message = "") {
+  setAuthenticated(false);
+  $("#loginForm").hidden = false;
+  $("#changePasswordForm").hidden = true;
+  $("#authHelp").textContent = message;
+  $("#loginError").textContent = "";
+  $("#loginPassword").value = "";
+  $("#loginPassword").focus();
+}
+
+function showPasswordChange() {
+  setAuthenticated(false);
+  $("#loginForm").hidden = true;
+  $("#changePasswordForm").hidden = false;
+  $("#passwordError").textContent = "";
+  $("#currentPassword").focus();
+}
 
 function toast(message) {
   const element = $("#toast");
@@ -12,15 +36,64 @@ function toast(message) {
 }
 
 function headers() {
-  return token ? { "X-Auth-Token": token, "Content-Type": "application/json" }
-               : { "Content-Type": "application/json" };
+  const result = { "Content-Type": "application/json" };
+  if (token) result["X-Auth-Token"] = token;
+  return result;
 }
 
 async function api(path, options = {}) {
   const response = await fetch(path, { ...options, headers: headers() });
   const data = await response.json().catch(() => ({}));
+  if (response.status === 401 && path !== "/api/auth/login" &&
+      path !== "/api/auth/change-password") {
+    token = "";
+    sessionStorage.removeItem("authToken");
+    showLogin("Votre session a expiré. Connectez-vous de nouveau.");
+  }
   if (!response.ok) throw new Error(data.error || "Erreur du serveur");
   return data;
+}
+
+async function postJson(path, payload) {
+  const response = await fetch(path, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload)
+  });
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok) throw new Error(data.error || "Erreur du serveur");
+  return data;
+}
+
+async function enterApplication() {
+  setAuthenticated(true);
+  try {
+    await loadPlanning();
+    await loadStatus();
+  } catch (error) {
+    toast(error.message);
+  }
+}
+
+async function checkAuthentication() {
+  if (token) {
+    try {
+      await api("/api/auth/session");
+      await enterApplication();
+      return;
+    } catch {
+      token = "";
+      sessionStorage.removeItem("authToken");
+    }
+  }
+  try {
+    const state = await api("/api/auth/state");
+    showLogin(state.forcedChange
+      ? "Première connexion : entrez le mot de passe provisoire admin, puis choisissez-en un nouveau."
+      : "Connectez-vous pour modifier le planning, les modes ou lancer un test.");
+  } catch (error) {
+    showLogin(`Impossible de vérifier l'accès : ${error.message}`);
+  }
 }
 
 function validateTime(value) {
@@ -91,6 +164,59 @@ document.querySelectorAll(".tab").forEach((tab) => tab.addEventListener("click",
   if (tab.dataset.view === "journal") loadJournal().catch((error) => toast(error.message));
 }));
 
+$("#loginForm").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  $("#loginError").textContent = "";
+  try {
+    const result = await postJson("/api/auth/login", {
+      password: $("#loginPassword").value
+    });
+    token = result.token;
+    sessionStorage.setItem("authToken", token);
+    if (result.forcedChange) {
+      $("#currentPassword").value = $("#loginPassword").value;
+      showPasswordChange();
+      return;
+    }
+    await enterApplication();
+  } catch (error) {
+    $("#loginError").textContent = error.message;
+  }
+});
+
+$("#changePasswordForm").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  $("#passwordError").textContent = "";
+  const newPassword = $("#newPassword").value;
+  if (newPassword !== $("#confirmPassword").value) {
+    $("#passwordError").textContent = "Les deux nouveaux mots de passe ne correspondent pas.";
+    return;
+  }
+  try {
+    const result = await postJson("/api/auth/change-password", {
+      currentPassword: $("#currentPassword").value,
+      newPassword
+    });
+    token = result.token;
+    sessionStorage.setItem("authToken", token);
+    toast("Mot de passe modifié.");
+    await enterApplication();
+  } catch (error) {
+    $("#passwordError").textContent = error.message;
+  }
+});
+
+$("#logout").addEventListener("click", async () => {
+  try {
+    await api("/api/auth/logout", { method: "POST", body: "{}" });
+  } catch {
+    // Le jeton est supprimé localement même si le réseau est indisponible.
+  }
+  token = "";
+  sessionStorage.removeItem("authToken");
+  showLogin("Vous êtes déconnecté.");
+});
+
 $("#addEvent").addEventListener("click", () => {
   planning.events.push({ enabled: true, section: 0, days: 127, time: "08:00",
                          profile: "normal", pattern: 1 });
@@ -152,4 +278,4 @@ $("#testBell").addEventListener("click", async () => {
 });
 $("#refreshJournal").addEventListener("click", () => loadJournal().catch((error) => toast(error.message)));
 
-loadPlanning().catch((error) => toast(error.message));
+checkAuthentication();

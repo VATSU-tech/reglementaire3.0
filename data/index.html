@@ -12,10 +12,47 @@
       <p class="brand">Réglementaire</p>
       <h1>Sonnerie scolaire</h1>
     </div>
-    <span id="rtcStatus" class="status">Chargement</span>
+    <div class="topbar-actions">
+      <span id="rtcStatus" class="status">Chargement</span>
+      <button id="logout" class="secondary" type="button" hidden>Déconnexion</button>
+    </div>
   </header>
 
-  <main>
+  <section id="auth" class="auth-shell" hidden>
+    <form id="loginForm" class="auth-panel">
+      <p class="section-name">Accès sécurisé</p>
+      <h2>Connexion</h2>
+      <p id="authHelp" class="auth-help"></p>
+      <label>Mot de passe
+        <input id="loginPassword" type="password" autocomplete="current-password"
+               required maxlength="64">
+      </label>
+      <button class="primary" type="submit">Se connecter</button>
+      <p id="loginError" class="auth-error" role="alert"></p>
+    </form>
+
+    <form id="changePasswordForm" class="auth-panel" hidden>
+      <p class="section-name">Première connexion</p>
+      <h2>Choisissez un nouveau mot de passe</h2>
+      <p class="auth-help">Remplacez le mot de passe provisoire par un mot de passe d’au moins 8 caractères.</p>
+      <label>Mot de passe actuel
+        <input id="currentPassword" type="password" autocomplete="current-password"
+               required maxlength="64">
+      </label>
+      <label>Nouveau mot de passe
+        <input id="newPassword" type="password" autocomplete="new-password"
+               required minlength="8" maxlength="64">
+      </label>
+      <label>Confirmer le nouveau mot de passe
+        <input id="confirmPassword" type="password" autocomplete="new-password"
+               required minlength="8" maxlength="64">
+      </label>
+      <button class="primary" type="submit">Changer le mot de passe</button>
+      <p id="passwordError" class="auth-error" role="alert"></p>
+    </form>
+  </section>
+
+  <main id="app" hidden>
     <nav class="tabs" aria-label="Navigation">
       <button class="tab active" data-view="planning">Planning</button>
       <button class="tab" data-view="modes">Modes</button>
