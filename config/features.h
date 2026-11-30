@@ -1,0 +1,9 @@
+#pragma once
+
+#define FEATURE_WIFI 1
+#define FEATURE_WEB_SERVER 1
+#define FEATURE_AUTH 1
+#define FEATURE_OTA 0
+#define FEATURE_NTP 1
+#define FEATURE_EMERGENCY 1
+#define FEATURE_SERIAL_LOG 1
