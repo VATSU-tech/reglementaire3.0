@@ -1,166 +1,113 @@
 
-  #include <Wire.h>
-  #include <RTClib.h>
-  #include <SPI.h>
-  #include <Adafruit_GFX.h>
-  #include <Adafruit_ST7735.h>
+#include <Arduino.h>
+#include <esp_task_wdt.h>
 
-  #define TFT_CS   5
-  #define TFT_DC   27
-  #define TFT_RST  26
-  #define TFT_BL   14
+#include "../config/features.h"
+#include "modules/auth/auth.h"
+#include "modules/bell_engine/bell_engine.h"
+#include "modules/buttons/buttons.h"
+#include "modules/buzzer/buzzer.h"
+#include "modules/display/display.h"
+#include "modules/leds/leds.h"
+#include "modules/logger/logger.h"
+#include "modules/network/network.h"
+#include "modules/ota/ota.h"
+#include "modules/relays/relays.h"
+#include "modules/rtc_clock/rtc_clock.h"
+#include "modules/schedule/schedule.h"
+#include "modules/storage/storage.h"
+#include "modules/ui_menu/ui_menu.h"
+#include "modules/web_server/web_server.h"
 
-  #define RTC_SDA  21
-  #define RTC_SCL  22
+namespace {
+bool watchdogRegistered = false;
 
-  RTC_DS1307 rtc;
-  Adafruit_ST7735 tft = Adafruit_ST7735(TFT_CS, TFT_DC, TFT_RST);
-
-  unsigned long tempsPrecedent = 0;
-  const unsigned long intervalle = 250;
-
-  DateTime maintenant;
-
-  void initialiserRetroEclairage()
-  { pinMode(TFT_BL, OUTPUT);
-    digitalWrite(TFT_BL, HIGH);
-  }
-// INITIALISATION DE L'INTERFACE GRAPHIQUE
-  void afficherInterface()
-  { tft.fillScreen(ST77XX_BLACK);
-    // Titre
-    tft.setTextSize(1);
-    tft.setTextColor(ST77XX_CYAN);
-    tft.setCursor(25, 10);
-    tft.print("REGLEMENTAIRE");
-
-    // Ligne de separation
-    tft.drawLine(5, 25, 155, 25, ST77XX_WHITE);
-
-    // Libelle de la date
-    tft.setTextColor(ST77XX_WHITE);
-    tft.setCursor(8, 40);
-    tft.print("DATE :");
-
-    // Libelle de l'heure
-    tft.setCursor(8, 75);
-    tft.print("HEURE :");
-
-    // Etat du RTC
-    tft.setTextColor(ST77XX_GREEN);
-    tft.setCursor(85, 115);
-    tft.print("RTC OK");
+void initializeWatchdog() {
+  const esp_err_t initResult = esp_task_wdt_init(30, true);
+  if (initResult != ESP_OK && initResult != ESP_ERR_INVALID_STATE) {
+    Serial.printf("Erreur initialisation watchdog: %d\n", initResult);
   }
 
-  // ------------------------------------------------
-  // ACTUALISATION DE LA DATE
-  // ------------------------------------------------
-
-  void actualiserDate()
-  {
-    char dateTexte[11];
-
-    sprintf(dateTexte, "%02d/%02d/%04d",
-            maintenant.day(),
-            maintenant.month(),
-            maintenant.year());
-
-    // Effacer uniquement la zone de la date
-    tft.fillRect(8, 52, 145, 15, ST77XX_BLACK);
-
-    tft.setTextSize(1);
-    tft.setTextColor(ST77XX_YELLOW);
-    tft.setCursor(8, 55);
-    tft.print(dateTexte);
-  }
-
-  // ------------------------------------------------
-  // ACTUALISATION DE L'HEURE
-  // ------------------------------------------------
-
-  void actualiserHeure()
-  {
-    char heureTexte[9];
-
-    sprintf(heureTexte, "%02d:%02d:%02d",
-            maintenant.hour(),
-            maintenant.minute(),
-            maintenant.second());
-
-    // Effacer uniquement la zone de l'heure
-    tft.fillRect(8, 87, 145, 20, ST77XX_BLACK);
-
-    tft.setTextSize(2);
-    tft.setTextColor(ST77XX_GREEN);
-    tft.setCursor(8, 88);
-    tft.print(heureTexte);
-  }
-
-  // ------------------------------------------------
-  // SETUP
-  // ------------------------------------------------
-
-  void setup()
-  {
-    Serial.begin(115200);
-
-    // Retroeclairage
-    initialiserRetroEclairage();
-
-    // RTC : SDA = GPIO 21, SCL = GPIO 22
-    Wire.begin(RTC_SDA, RTC_SCL);
-
-    if (!rtc.begin())
-    {
-      Serial.println("Erreur : RTC DS1307 introuvable !");
-      while (true)
-      {
-        delay(10);
-      }
+  const esp_err_t taskStatus = esp_task_wdt_status(nullptr);
+  if (taskStatus == ESP_ERR_NOT_FOUND) {
+    const esp_err_t addResult = esp_task_wdt_add(nullptr);
+    watchdogRegistered = addResult == ESP_OK;
+    if (!watchdogRegistered) {
+      Serial.printf("Erreur inscription watchdog: %d\n", addResult);
     }
+  } else {
+    watchdogRegistered = taskStatus == ESP_OK;
+  }
+}
 
-    // Initialisation SPI
-    SPI.begin(18, -1, 23, TFT_CS);
+void feedWatchdog() {
+  if (watchdogRegistered) esp_task_wdt_reset();
+}
 
-    // Initialisation TFT
-    tft.initR(INITR_BLACKTAB);
-    tft.setRotation(1);
+void logStartup(const char* stage) {
+  Serial.printf("Demarrage: %s\n", stage);
+  feedWatchdog();
+}
+}  // namespace
 
-    // Dessiner l'interface une seule fois
-    afficherInterface();
+void setup() {
+  Serial.begin(115200);
+  initializeWatchdog();
+  logStartup("drivers materiels");
+  Relays::begin();
+  Leds::begin();
+  Buzzer::begin();
+  Buttons::begin();
+  logStartup("planning et journal");
+  Schedule::begin();
+  Logger::begin();
+  logStartup("authentification et stockage");
+  Auth::begin();
+  const bool storageReady = Storage::begin();
+  Serial.printf("LittleFS: %s\n", storageReady ? "monte" : "indisponible");
 
-    // Premiere lecture de l'heure
-    maintenant = rtc.now();
-
-    actualiserDate();
-    actualiserHeure();
+  static Schedule::Snapshot plan;
+  if (storageReady && Storage::load(plan)) {
+    Schedule::Validation validation;
+    Schedule::replaceSchedule(plan, validation);
   }
 
-  // ------------------------------------------------
-  // LOOP
-  // ------------------------------------------------
+  logStartup("horloge RTC");
+  RtcClock::begin();
+  logStartup("affichage");
+  Display::begin();
+  BellEngine::begin();
+  UiMenu::begin();
+#if FEATURE_WIFI
+  logStartup("reseau");
+  Network::begin();
+#endif
+#if FEATURE_WEB_SERVER
+  logStartup("serveur web");
+  WebServer::begin();
+#endif
+#if FEATURE_OTA
+  logStartup("OTA");
+  Ota::begin();
+#endif
+  Leds::setStatus(RtcClock::isAvailable(), !RtcClock::isAvailable(), false,
+                  Network::isConnected());
+  logStartup("pret");
+}
 
-  void loop()
-  {
-    unsigned long tempsActuel = millis();
-
-    if (tempsActuel - tempsPrecedent >= intervalle)
-    {
-      tempsPrecedent = tempsActuel;
-
-      maintenant = rtc.now();
-
-      // Actualiser la date uniquement au changement de jour
-      static int dernierJour = -1;
-
-      if (maintenant.day() != dernierJour)
-      {
-        actualiserDate();
-        dernierJour = maintenant.day();
-      }
-
-      // Actualiser l'heure
-      actualiserHeure();
-    }
-  }
-
+void loop() {
+  const uint32_t now = millis();
+  RtcClock::update();
+  Buttons::update(now);
+  Buzzer::update(now);
+  BellEngine::update(now);
+  Leds::update(now);
+  Display::update();
+  UiMenu::update();
+#if FEATURE_WIFI
+  Network::update();
+#endif
+  Ota::update();
+  feedWatchdog();
+  yield();
+}
