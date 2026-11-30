@@ -1,0 +1,97 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Sonnerie scolaire</title>
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+  <header class="topbar">
+    <div>
+      <p class="brand">Réglementaire</p>
+      <h1>Sonnerie scolaire</h1>
+    </div>
+    <span id="rtcStatus" class="status">Chargement</span>
+  </header>
+
+  <main>
+    <nav class="tabs" aria-label="Navigation">
+      <button class="tab active" data-view="planning">Planning</button>
+      <button class="tab" data-view="modes">Modes</button>
+      <button class="tab" data-view="etat">État</button>
+      <button class="tab" data-view="journal">Journal</button>
+    </nav>
+
+    <section id="planning" class="view active">
+      <div class="toolbar">
+        <div>
+          <p class="section-name">Horaires</p>
+          <h2>Planning des sonneries</h2>
+        </div>
+        <button id="addEvent" class="primary">Ajouter une sonnerie</button>
+      </div>
+      <div id="events" class="event-list"></div>
+      <div class="actions">
+        <button id="savePlanning" class="primary">Enregistrer</button>
+        <button id="exportPlanning" class="secondary">Exporter JSON</button>
+        <label class="secondary upload">Importer JSON
+          <input id="importPlanning" type="file" accept="application/json" hidden>
+        </label>
+      </div>
+    </section>
+
+    <section id="modes" class="view">
+      <div class="toolbar">
+        <div>
+          <p class="section-name">Contrôle</p>
+          <h2>Modes actifs</h2>
+        </div>
+        <button id="testBell" class="secondary">Test sans relais</button>
+      </div>
+      <form id="modeForm" class="form-grid">
+        <label>Portée
+          <select id="modeScope">
+            <option value="1">Maternelle</option>
+            <option value="2">Primaire</option>
+            <option value="4">Secondaire</option>
+            <option value="7">Toute l'école</option>
+          </select>
+        </label>
+        <label>Mode
+          <select id="modeValue">
+            <option value="normal">Normal</option>
+            <option value="special">Journée spéciale</option>
+            <option value="silence">Silence</option>
+            <option value="manuel">Manuel</option>
+          </select>
+        </label>
+        <label>Durée
+          <select id="modeDuration">
+            <option value="today">Aujourd'hui</option>
+            <option value="manual">Jusqu'à annulation</option>
+          </select>
+        </label>
+        <button type="submit" class="primary">Appliquer</button>
+      </form>
+    </section>
+
+    <section id="etat" class="view">
+      <div class="toolbar">
+        <div><p class="section-name">Synchronisation</p><h2>État du système</h2></div>
+      </div>
+      <dl id="stateGrid" class="state-grid"></dl>
+    </section>
+
+    <section id="journal" class="view">
+      <div class="toolbar">
+        <div><p class="section-name">Historique</p><h2>Journal</h2></div>
+        <button id="refreshJournal" class="secondary">Actualiser</button>
+      </div>
+      <div id="journalEntries" class="journal"></div>
+    </section>
+  </main>
+  <div id="toast" role="status" aria-live="polite"></div>
+  <script src="/app.js"></script>
+</body>
+</html>
