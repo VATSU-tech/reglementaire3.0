@@ -72,11 +72,18 @@ bool changePassword(const char* currentPassword, const char* newPassword) {
   if (strlen(newPassword) < 8) return false;
   if (!login(currentPassword)) return false;
   hashPassword(newPassword, expectedHash);
-  authPreferences.begin("auth", false);
-  authPreferences.putString("hash", expectedHash);
+  if (!authPreferences.begin("auth", false)) return false;
+  const size_t written = authPreferences.putString("hash", expectedHash);
   authPreferences.end();
+  if (written == 0) return false;
   forcedChange = false;
   return true;
+}
+
+void logout(const char* tokenValue) {
+  if (tokenValue != nullptr && strcmp(tokenValue, activeToken) == 0) {
+    activeToken[0] = '\0';
+  }
 }
 
 bool needsForcedChange() { return forcedChange; }
