@@ -3,6 +3,8 @@
 #include <SPI.h>
 #include <Adafruit_GFX.h>
 #include <Adafruit_ST7735.h>
+#include <cstring>
+#include <stdio.h>
 
 #include "../../../config/pins.h"
 #include "../rtc_clock/rtc_clock.h"
@@ -15,6 +17,72 @@ const char* currentTitle = "";
 const char* currentLine1 = "";
 const char* currentLine2 = "";
 bool homeMode = true;
+Schedule::Snapshot currentPlan = {};
+
+uint8_t maskForDay(uint8_t rtcDayOfWeek) {
+  return static_cast<uint8_t>(1U << ((rtcDayOfWeek + 6U) % 7U));
+}
+
+bool eventMatchesMode(const Schedule::Snapshot& plan,
+                      const Schedule::Event& event,
+                      const DateTime& candidateTime) {
+  const Schedule::SectionMode& mode = plan.modes[event.section];
+  if (mode.mode == Schedule::Mode::Silence ||
+      mode.mode == Schedule::Mode::Manual) {
+    return false;
+  }
+  const char* activeProfile =
+      mode.mode == Schedule::Mode::Special &&
+              (mode.expiresAt == 0 ||
+               candidateTime.unixtime() < mode.expiresAt)
+          ? mode.profile
+          : Schedule::profileForDay(plan, event.section,
+                                    candidateTime.dayOfTheWeek());
+  return strcmp(event.profile, activeProfile) == 0;
+}
+
+void drawNextBell(const Schedule::Snapshot& plan, const DateTime& now) {
+  const Schedule::Event* next = nullptr;
+  uint32_t nextTime = UINT32_MAX;
+  const DateTime today(now.year(), now.month(), now.day(), 0, 0, 0);
+
+  for (uint8_t index = 0; index < plan.eventCount; ++index) {
+    const Schedule::Event& event = plan.events[index];
+    if (!event.enabled || event.section >= Schedule::sectionCount) continue;
+    const uint8_t hour = static_cast<uint8_t>((event.time[0] - '0') * 10 +
+                                               event.time[1] - '0');
+    const uint8_t minute = static_cast<uint8_t>((event.time[3] - '0') * 10 +
+                                                 event.time[4] - '0');
+    for (uint8_t dayOffset = 0; dayOffset < 8; ++dayOffset) {
+      const DateTime candidate = today + TimeSpan(dayOffset, hour, minute, 0);
+      if (candidate.unixtime() <= now.unixtime() ||
+          (event.daysMask & maskForDay(candidate.dayOfTheWeek())) == 0 ||
+          !eventMatchesMode(plan, event, candidate)) {
+        continue;
+      }
+      if (candidate.unixtime() < nextTime) {
+        next = &event;
+        nextTime = candidate.unixtime();
+      }
+      break;
+    }
+  }
+
+  screen->setTextColor(ST77XX_CYAN);
+  screen->setCursor(4, 84);
+  if (next == nullptr) {
+    screen->print("Prochaine: aucune");
+    return;
+  }
+  const DateTime nextDate(nextTime);
+  char timeText[18];
+  snprintf(timeText, sizeof(timeText), "Suivante %02d:%02d",
+           nextDate.hour(), nextDate.minute());
+  screen->print(timeText);
+  screen->setTextColor(ST77XX_WHITE);
+  screen->setCursor(4, 96);
+  screen->print(next->label);
+}
 }  // namespace
 
 namespace Display {
@@ -87,7 +155,8 @@ void update() {
   screen->setCursor(4, 42);
   screen->print(timeText);
   screen->setTextSize(1);
-  const Schedule::Snapshot plan = Schedule::getSnapshot();
+  Schedule::getSnapshot(currentPlan);
+  const Schedule::Snapshot& plan = currentPlan;
   screen->setTextColor(ST77XX_WHITE);
   screen->setCursor(4, 68);
   screen->print("M:");
@@ -98,11 +167,9 @@ void update() {
   screen->setCursor(112, 68);
   screen->print("S:");
   screen->print(Schedule::modeName(plan.modes[2].mode));
+  drawNextBell(plan, time);
   screen->setTextColor(RtcClock::isAvailable() ? ST77XX_GREEN : ST77XX_RED);
-  screen->setCursor(4, 86);
+  screen->setCursor(4, 110);
   screen->print(RtcClock::isAvailable() ? "RTC OK" : "RTC ABSENT");
-  screen->setTextColor(ST77XX_CYAN);
-  screen->setCursor(4, 102);
-  screen->print("OK = menu");
 }
 }  // namespace Display
