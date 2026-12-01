@@ -4,6 +4,8 @@
 #include <AsyncJson.h>
 #include <ESPAsyncWebServer.h>
 #include <LittleFS.h>
+#include <memory>
+#include <new>
 
 #include "../auth/auth.h"
 #include "../bell_engine/bell_engine.h"
@@ -15,6 +17,19 @@
 
 namespace {
 AsyncWebServer server(80);
+
+std::unique_ptr<Schedule::Snapshot> getSnapshotForRequest(
+    AsyncWebServerRequest* request) {
+  std::unique_ptr<Schedule::Snapshot> snapshot(
+      new (std::nothrow) Schedule::Snapshot{});
+  if (!snapshot) {
+    request->send(503, "application/json",
+                  "{\"ok\":false,\"error\":\"Memoire insuffisante\"}");
+    return nullptr;
+  }
+  Schedule::getSnapshot(*snapshot);
+  return snapshot;
+}
 
 bool authenticated(AsyncWebServerRequest* request) {
   if (Auth::needsForcedChange()) return false;
@@ -30,6 +45,162 @@ void sendJson(AsyncWebServerRequest* request, JsonDocument& document,
   response->setCode(code);
   serializeJson(document, *response);
   request->send(response);
+}
+
+bool copyJsonText(JsonVariantConst source, char* target, size_t capacity) {
+  const char* text = source | "";
+  if (strlen(text) >= capacity) return false;
+  strlcpy(target, text, capacity);
+  return true;
+}
+
+bool applyScheduleDocument(JsonVariantConst document,
+                           Schedule::Snapshot& candidate,
+                           Schedule::Validation& validation) {
+  if (document["events"].is<JsonArrayConst>()) {
+    JsonArrayConst events = document["events"].as<JsonArrayConst>();
+    if (events.size() > Schedule::maxEvents) {
+      validation = Schedule::Validation::TooManyItems;
+      return false;
+    }
+    candidate.eventCount = static_cast<uint8_t>(events.size());
+    uint8_t index = 0;
+    for (JsonObjectConst item : events) {
+      Schedule::Event& event = candidate.events[index++];
+      event.enabled = item["enabled"] | false;
+      event.section = item["section"] | Schedule::sectionCount;
+      event.daysMask = item["days"] | 0;
+      event.pattern = static_cast<Schedule::BellPattern>(
+          item["pattern"] | static_cast<uint8_t>(Schedule::BellPattern::Short));
+      if (!copyJsonText(item["time"], event.time, sizeof(event.time)) ||
+          !copyJsonText(item["label"], event.label, sizeof(event.label)) ||
+          !copyJsonText(item["profile"], event.profile, sizeof(event.profile))) {
+        validation = Schedule::Validation::InvalidLabel;
+        return false;
+      }
+    }
+  }
+
+  if (document["exceptions"].is<JsonArrayConst>()) {
+    JsonArrayConst exceptions = document["exceptions"].as<JsonArrayConst>();
+    if (exceptions.size() > Schedule::maxExceptions) {
+      validation = Schedule::Validation::TooManyItems;
+      return false;
+    }
+    candidate.exceptionCount = static_cast<uint8_t>(exceptions.size());
+    uint8_t index = 0;
+    for (JsonObjectConst item : exceptions) {
+      Schedule::Exception& exception = candidate.exceptions[index++];
+      exception.enabled = item["enabled"] | false;
+      exception.silent = item["silent"] | false;
+      if (!copyJsonText(item["date"], exception.date, sizeof(exception.date)) ||
+          !copyJsonText(item["profile"], exception.profile,
+                        sizeof(exception.profile))) {
+        validation = Schedule::Validation::InvalidDate;
+        return false;
+      }
+    }
+  }
+
+  if (document["profiles"].is<JsonArrayConst>()) {
+    JsonArrayConst profiles = document["profiles"].as<JsonArrayConst>();
+    if (profiles.size() > Schedule::maxProfiles) {
+      validation = Schedule::Validation::TooManyItems;
+      return false;
+    }
+    candidate.profileCount = static_cast<uint8_t>(profiles.size());
+    uint8_t index = 0;
+    for (JsonObjectConst item : profiles) {
+      Schedule::Profile& profile = candidate.profiles[index++];
+      profile.section = item["section"] | Schedule::sectionCount;
+      if (!copyJsonText(item["id"], profile.id, sizeof(profile.id)) ||
+          !copyJsonText(item["name"], profile.name, sizeof(profile.name))) {
+        validation = Schedule::Validation::InvalidProfile;
+        return false;
+      }
+    }
+  }
+
+  if (document["dayProfiles"].is<JsonArrayConst>()) {
+    JsonArrayConst assignments = document["dayProfiles"].as<JsonArrayConst>();
+    bool assigned[Schedule::sectionCount][7] = {};
+    for (uint8_t section = 0; section < Schedule::sectionCount; ++section) {
+      memset(candidate.dayProfiles[section], 0,
+             sizeof(candidate.dayProfiles[section]));
+    }
+    if (assignments.size() > Schedule::sectionCount * 7) {
+      validation = Schedule::Validation::InvalidProfile;
+      return false;
+    }
+    for (JsonObjectConst item : assignments) {
+      const uint8_t section = item["section"] | Schedule::sectionCount;
+      const uint8_t weekday = item["weekday"] | 7;
+      if (section >= Schedule::sectionCount || weekday >= 7 ||
+          assigned[section][weekday] ||
+          !copyJsonText(item["profile"], candidate.dayProfiles[section][weekday],
+                        sizeof(candidate.dayProfiles[section][weekday]))) {
+        validation = Schedule::Validation::InvalidProfile;
+        return false;
+      }
+      assigned[section][weekday] = true;
+    }
+  }
+  return Schedule::replaceSchedule(candidate, validation);
+}
+
+void saveScheduleRequest(AsyncWebServerRequest* request,
+                         JsonVariantConst document) {
+  if (!authenticated(request)) {
+    request->send(401, "application/json",
+                  "{\"ok\":false,\"error\":\"Authentification requise\"}");
+    return;
+  }
+  std::unique_ptr<Schedule::Snapshot> candidate =
+      getSnapshotForRequest(request);
+  if (!candidate) return;
+  Schedule::Validation validation;
+  if (!applyScheduleDocument(document, *candidate, validation)) {
+    JsonDocument output;
+    output["ok"] = false;
+    output["error"] = Schedule::validationMessage(validation);
+    sendJson(request, output, 400);
+    return;
+  }
+  if (!Storage::save(*candidate)) {
+    request->send(500, "application/json",
+                  "{\"ok\":false,\"error\":\"Ecriture impossible\"}");
+    return;
+  }
+  JsonDocument output;
+  output["ok"] = true;
+  sendJson(request, output);
+}
+
+void addRtcState(JsonDocument& document) {
+  const bool available = RtcClock::isAvailable();
+  document["available"] = available;
+  document["lowBattery"] = RtcClock::hasLowBattery();
+  if (available) {
+    const DateTime current = RtcClock::now();
+    char localText[20];
+    snprintf(localText, sizeof(localText), "%04d-%02d-%02dT%02d:%02d:%02d",
+             current.year(), current.month(), current.day(), current.hour(),
+             current.minute(), current.second());
+    document["localDateTime"] = localText;
+    document["rtcEpoch"] = current.unixtime();
+  }
+  document["hasLastSet"] = RtcClock::hasLastSet();
+  if (RtcClock::hasLastSet()) {
+    const DateTime lastSet = RtcClock::lastSetTime();
+    char lastSetText[20];
+    char source[24];
+    snprintf(lastSetText, sizeof(lastSetText), "%04d-%02d-%02dT%02d:%02d:%02d",
+             lastSet.year(), lastSet.month(), lastSet.day(), lastSet.hour(),
+             lastSet.minute(), lastSet.second());
+    RtcClock::lastSetSource(source, sizeof(source));
+    document["lastSetLocalDateTime"] = lastSetText;
+    document["lastSetSource"] = source;
+  }
 }
 
 void configureApi() {
@@ -111,12 +282,98 @@ void configureApi() {
     document["rtc"] = RtcClock::isAvailable();
     document["rtcLowBattery"] = RtcClock::hasLowBattery();
     JsonArray modes = document.createNestedArray("modes");
-    const Schedule::Snapshot plan = Schedule::getSnapshot();
+    Schedule::SectionMode sectionModes[Schedule::sectionCount] = {};
+    Schedule::getModes(sectionModes);
     for (uint8_t index = 0; index < Schedule::sectionCount; ++index) {
-      modes.add(Schedule::modeName(plan.modes[index].mode));
+      modes.add(Schedule::modeName(sectionModes[index].mode));
     }
     sendJson(request, document);
   });
+
+  server.on("/api/rtc", HTTP_GET, [](AsyncWebServerRequest* request) {
+    if (!authenticated(request)) {
+      request->send(401, "application/json",
+                    "{\"ok\":false,\"error\":\"Authentification requise\"}");
+      return;
+    }
+    JsonDocument document;
+    addRtcState(document);
+    sendJson(request, document);
+  });
+
+  auto* browserTimeHandler = new AsyncCallbackJsonWebHandler(
+      "/api/rtc/synchroniser",
+      [](AsyncWebServerRequest* request, JsonVariant& input) {
+        if (!authenticated(request)) {
+          request->send(401, "application/json",
+                        "{\"ok\":false,\"error\":\"Authentification requise\"}");
+          return;
+        }
+        JsonVariantConst epochValue = input["utcEpoch"];
+        JsonVariantConst offsetValue = input["timezoneOffsetMinutes"];
+        if (!epochValue.is<uint32_t>() || !offsetValue.is<int16_t>()) {
+          request->send(400, "application/json",
+                        "{\"ok\":false,\"error\":\"Horodatage ou fuseau invalide\"}");
+          return;
+        }
+        if (!RtcClock::isAvailable()) {
+          request->send(503, "application/json",
+                        "{\"ok\":false,\"error\":\"RTC indisponible\"}");
+          return;
+        }
+        const uint32_t utcEpoch = epochValue.as<uint32_t>();
+        const int16_t offset = offsetValue.as<int16_t>();
+        if (!RtcClock::setFromBrowser(utcEpoch, offset)) {
+          request->send(400, "application/json",
+                        "{\"ok\":false,\"error\":\"Date hors plage ou fuseau invalide\"}");
+          return;
+        }
+        char message[96];
+        snprintf(message, sizeof(message),
+                 "Synchronisation navigateur; fuseau UTC%+d minutes",
+                 offset);
+        Logger::add("horloge", message);
+        JsonDocument output;
+        output["ok"] = true;
+        addRtcState(output);
+        sendJson(request, output);
+      });
+  browserTimeHandler->setMethod(HTTP_POST);
+  browserTimeHandler->setMaxContentLength(256);
+  server.addHandler(browserTimeHandler);
+
+  auto* manualTimeHandler = new AsyncCallbackJsonWebHandler(
+      "/api/rtc/regler",
+      [](AsyncWebServerRequest* request, JsonVariant& input) {
+        if (!authenticated(request)) {
+          request->send(401, "application/json",
+                        "{\"ok\":false,\"error\":\"Authentification requise\"}");
+          return;
+        }
+        if (!RtcClock::isAvailable()) {
+          request->send(503, "application/json",
+                        "{\"ok\":false,\"error\":\"RTC indisponible\"}");
+          return;
+        }
+        const char* date = input["date"] | "";
+        const char* time = input["time"] | "";
+        if (!RtcClock::setLocalDateTime(date, time, "web-manuel")) {
+          request->send(400, "application/json",
+                        "{\"ok\":false,\"error\":\"Date ou heure invalide\"}");
+          return;
+        }
+        char message[64];
+        snprintf(message, sizeof(message), "Reglage manuel %.10s %.8s",
+                 date, time);
+        Logger::add("horloge", message);
+        JsonDocument output;
+        output["ok"] = true;
+        addRtcState(output);
+        sendJson(request, output);
+      });
+  manualTimeHandler->setMethod(HTTP_POST);
+  manualTimeHandler->setMaxContentLength(256);
+  server.addHandler(manualTimeHandler);
 
   server.on("/api/planning", HTTP_GET, [](AsyncWebServerRequest* request) {
     if (!authenticated(request)) {
@@ -124,22 +381,24 @@ void configureApi() {
                     "{\"ok\":false,\"error\":\"Authentification requise\"}");
       return;
     }
-    const Schedule::Snapshot plan = Schedule::getSnapshot();
+    std::unique_ptr<Schedule::Snapshot> plan = getSnapshotForRequest(request);
+    if (!plan) return;
     JsonDocument document;
     JsonArray events = document.createNestedArray("events");
-    for (uint8_t index = 0; index < plan.eventCount; ++index) {
-      const Schedule::Event& source = plan.events[index];
+    for (uint8_t index = 0; index < plan->eventCount; ++index) {
+      const Schedule::Event& source = plan->events[index];
       JsonObject item = events.createNestedObject();
       item["enabled"] = source.enabled;
       item["section"] = source.section;
       item["days"] = source.daysMask;
       item["time"] = source.time;
+      item["label"] = source.label;
       item["profile"] = source.profile;
       item["pattern"] = static_cast<uint8_t>(source.pattern);
     }
     JsonArray exceptions = document.createNestedArray("exceptions");
-    for (uint8_t index = 0; index < plan.exceptionCount; ++index) {
-      const Schedule::Exception& source = plan.exceptions[index];
+    for (uint8_t index = 0; index < plan->exceptionCount; ++index) {
+      const Schedule::Exception& source = plan->exceptions[index];
       JsonObject item = exceptions.createNestedObject();
       item["enabled"] = source.enabled;
       item["date"] = source.date;
@@ -151,70 +410,47 @@ void configureApi() {
 
   auto* planningHandler = new AsyncCallbackJsonWebHandler(
       "/api/planning", [](AsyncWebServerRequest* request, JsonVariant& document) {
-              if (!authenticated(request)) {
-                request->send(401, "application/json",
-                              "{\"ok\":false,\"error\":\"Authentification requise\"}");
-                return;
-              }
-              Schedule::Snapshot candidate = Schedule::getSnapshot();
-              candidate.eventCount = 0;
-              JsonArray events = document["events"].as<JsonArray>();
-              if (events.size() > Schedule::maxEvents) {
-                request->send(400, "application/json",
-                              "{\"ok\":false,\"error\":\"Nombre d'evenements depasse\"}");
-                return;
-              }
-              uint8_t eventIndex = 0;
-              for (JsonObject item : events) {
-                Schedule::Event& event = candidate.events[eventIndex++];
-                event.enabled = item["enabled"] | false;
-                event.section = item["section"] | 0;
-                event.daysMask = item["days"] | 0;
-                strlcpy(event.time, item["time"] | "", sizeof(event.time));
-                strlcpy(event.profile, item["profile"] | "normal",
-                        sizeof(event.profile));
-                event.pattern = static_cast<Schedule::BellPattern>(
-                    item["pattern"] | static_cast<uint8_t>(Schedule::BellPattern::Short));
-              }
-              candidate.eventCount = eventIndex;
-              JsonArray exceptions = document["exceptions"].as<JsonArray>();
-              if (exceptions.size() > Schedule::maxExceptions) {
-                request->send(400, "application/json",
-                              "{\"ok\":false,\"error\":\"Nombre d'exceptions depasse\"}");
-                return;
-              }
-              uint8_t exceptionIndex = 0;
-              for (JsonObject item : exceptions) {
-                Schedule::Exception& exception =
-                    candidate.exceptions[exceptionIndex++];
-                exception.enabled = item["enabled"] | false;
-                exception.silent = item["silent"] | false;
-                strlcpy(exception.date, item["date"] | "",
-                        sizeof(exception.date));
-                strlcpy(exception.profile, item["profile"] | "normal",
-                        sizeof(exception.profile));
-              }
-              candidate.exceptionCount = exceptionIndex;
-              Schedule::Validation validation;
-              if (!Schedule::replaceSchedule(candidate, validation)) {
-                JsonDocument output;
-                output["ok"] = false;
-                output["error"] = Schedule::validationMessage(validation);
-                sendJson(request, output, 400);
-                return;
-              }
-              if (!Storage::save(candidate)) {
-                request->send(500, "application/json",
-                              "{\"ok\":false,\"error\":\"Ecriture impossible\"}");
-                return;
-              }
-              JsonDocument output;
-              output["ok"] = true;
-              sendJson(request, output);
-            });
+        saveScheduleRequest(request, document);
+      });
   planningHandler->setMethod(HTTP_POST);
   planningHandler->setMaxContentLength(16384);
   server.addHandler(planningHandler);
+
+  server.on("/api/profils", HTTP_GET, [](AsyncWebServerRequest* request) {
+    if (!authenticated(request)) {
+      request->send(401, "application/json",
+                    "{\"ok\":false,\"error\":\"Authentification requise\"}");
+      return;
+    }
+    std::unique_ptr<Schedule::Snapshot> plan = getSnapshotForRequest(request);
+    if (!plan) return;
+    JsonDocument document;
+    JsonArray profiles = document.createNestedArray("profiles");
+    for (uint8_t index = 0; index < plan->profileCount; ++index) {
+      JsonObject item = profiles.createNestedObject();
+      item["section"] = plan->profiles[index].section;
+      item["id"] = plan->profiles[index].id;
+      item["name"] = plan->profiles[index].name;
+    }
+    JsonArray dayProfiles = document.createNestedArray("dayProfiles");
+    for (uint8_t section = 0; section < Schedule::sectionCount; ++section) {
+      for (uint8_t weekday = 0; weekday < 7; ++weekday) {
+        JsonObject item = dayProfiles.createNestedObject();
+        item["section"] = section;
+        item["weekday"] = weekday;
+        item["profile"] = plan->dayProfiles[section][weekday];
+      }
+    }
+    sendJson(request, document);
+  });
+
+  auto* profilesHandler = new AsyncCallbackJsonWebHandler(
+      "/api/profils", [](AsyncWebServerRequest* request, JsonVariant& document) {
+        saveScheduleRequest(request, document);
+      });
+  profilesHandler->setMethod(HTTP_POST);
+  profilesHandler->setMaxContentLength(16384);
+  server.addHandler(profilesHandler);
 
   server.on("/api/mode", HTTP_GET, [](AsyncWebServerRequest* request) {
     if (!authenticated(request)) {
@@ -222,14 +458,15 @@ void configureApi() {
                     "{\"ok\":false,\"error\":\"Authentification requise\"}");
       return;
     }
-    const Schedule::Snapshot plan = Schedule::getSnapshot();
+    std::unique_ptr<Schedule::Snapshot> plan = getSnapshotForRequest(request);
+    if (!plan) return;
     JsonDocument document;
     JsonArray modes = document.createNestedArray("modes");
     for (uint8_t index = 0; index < Schedule::sectionCount; ++index) {
       JsonObject item = modes.createNestedObject();
-      item["mode"] = Schedule::modeName(plan.modes[index].mode);
-      item["profile"] = plan.modes[index].profile;
-      item["expiresAt"] = plan.modes[index].expiresAt;
+      item["mode"] = Schedule::modeName(plan->modes[index].mode);
+      item["profile"] = plan->modes[index].profile;
+      item["expiresAt"] = plan->modes[index].expiresAt;
     }
     sendJson(request, document);
   });
@@ -250,17 +487,26 @@ void configureApi() {
               uint8_t scope = input["scope"] | 7;
               const char* profile = input["profile"] | "normal";
               uint32_t expiresAt = input["expiresAt"] | 0UL;
-              Schedule::Snapshot plan = Schedule::getSnapshot();
+              std::unique_ptr<Schedule::Snapshot> plan =
+                  getSnapshotForRequest(request);
+              if (!plan) return;
               for (uint8_t section = 0; section < Schedule::sectionCount; ++section) {
                 if ((scope & (1U << section)) == 0) continue;
-                plan.modes[section].mode = mode;
-                plan.modes[section].expiresAt = expiresAt;
-                strlcpy(plan.modes[section].profile, profile,
-                        sizeof(plan.modes[section].profile));
+                plan->modes[section].mode = mode;
+                plan->modes[section].expiresAt = expiresAt;
+                strlcpy(plan->modes[section].profile, profile,
+                        sizeof(plan->modes[section].profile));
               }
-              Schedule::setModes(plan.modes);
+              Schedule::Validation validation;
+              if (!Schedule::replaceSchedule(*plan, validation)) {
+                JsonDocument output;
+                output["ok"] = false;
+                output["error"] = Schedule::validationMessage(validation);
+                sendJson(request, output, 400);
+                return;
+              }
               Logger::modeChange(Schedule::modeName(mode), "web", scope);
-              if (!Storage::save(Schedule::getSnapshot())) {
+              if (!Storage::save(*plan)) {
                 request->send(500, "application/json",
                               "{\"ok\":false,\"error\":\"Sauvegarde impossible\"}");
                 return;
