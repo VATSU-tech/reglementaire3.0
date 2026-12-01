@@ -47,21 +47,24 @@ bool readFile(const char* path, Schedule::Snapshot& snapshot) {
     return false;
   }
 
-  Schedule::Snapshot loaded = {};
+  snapshot = {};
   JsonArrayConst events = document["events"].as<JsonArrayConst>();
   if (events.size() > Schedule::maxEvents) return false;
-  loaded.eventCount = static_cast<uint8_t>(events.size());
+  snapshot.eventCount = static_cast<uint8_t>(events.size());
   uint8_t index = 0;
   for (JsonObjectConst item : events) {
-    Schedule::Event& event = loaded.events[index++];
+    Schedule::Event& event = snapshot.events[index++];
     event.enabled = item["enabled"] | false;
     event.section = item["section"] | 0;
     event.daysMask = item["days"] | 0;
     const char* time = item["time"] | "";
+    const char* label = item["label"] | "";
     const char* profile = item["profile"] | "normal";
     if (strlen(time) >= sizeof(event.time) ||
+        strlen(label) >= sizeof(event.label) ||
         strlen(profile) >= sizeof(event.profile)) return false;
     strlcpy(event.time, time, sizeof(event.time));
+    strlcpy(event.label, label, sizeof(event.label));
     strlcpy(event.profile, profile, sizeof(event.profile));
     event.pattern = static_cast<Schedule::BellPattern>(
         item["pattern"] | static_cast<uint8_t>(Schedule::BellPattern::Short));
@@ -69,10 +72,10 @@ bool readFile(const char* path, Schedule::Snapshot& snapshot) {
 
   JsonArrayConst exceptions = document["exceptions"].as<JsonArrayConst>();
   if (exceptions.size() > Schedule::maxExceptions) return false;
-  loaded.exceptionCount = static_cast<uint8_t>(exceptions.size());
+  snapshot.exceptionCount = static_cast<uint8_t>(exceptions.size());
   index = 0;
   for (JsonObjectConst item : exceptions) {
-    Schedule::Exception& exception = loaded.exceptions[index++];
+    Schedule::Exception& exception = snapshot.exceptions[index++];
     exception.enabled = item["enabled"] | false;
     exception.silent = item["silent"] | false;
     const char* date = item["date"] | "";
@@ -83,6 +86,35 @@ bool readFile(const char* path, Schedule::Snapshot& snapshot) {
     strlcpy(exception.profile, profile, sizeof(exception.profile));
   }
 
+  JsonArrayConst profiles = document["profiles"].as<JsonArrayConst>();
+  if (profiles.size() > Schedule::maxProfiles) return false;
+  snapshot.profileCount = static_cast<uint8_t>(profiles.size());
+  index = 0;
+  for (JsonObjectConst item : profiles) {
+    Schedule::Profile& profile = snapshot.profiles[index++];
+    profile.section = item["section"] | 0;
+    const char* id = item["id"] | "";
+    const char* name = item["name"] | "";
+    if (strlen(id) >= sizeof(profile.id) ||
+        strlen(name) >= sizeof(profile.name)) return false;
+    strlcpy(profile.id, id, sizeof(profile.id));
+    strlcpy(profile.name, name, sizeof(profile.name));
+  }
+
+  JsonArrayConst dayProfiles = document["dayProfiles"].as<JsonArrayConst>();
+  if (dayProfiles.size() > Schedule::sectionCount * 7) return false;
+  for (JsonObjectConst item : dayProfiles) {
+    const uint8_t section = item["section"] | Schedule::sectionCount;
+    const uint8_t weekday = item["weekday"] | 7;
+    const char* profile = item["profile"] | "";
+    if (section >= Schedule::sectionCount || weekday >= 7 ||
+        strlen(profile) >= sizeof(snapshot.dayProfiles[section][weekday])) {
+      return false;
+    }
+    strlcpy(snapshot.dayProfiles[section][weekday], profile,
+            sizeof(snapshot.dayProfiles[section][weekday]));
+  }
+
   JsonArrayConst modes = document["modes"].as<JsonArrayConst>();
   if (modes.size() != Schedule::sectionCount) return false;
   index = 0;
@@ -90,17 +122,16 @@ bool readFile(const char* path, Schedule::Snapshot& snapshot) {
     Schedule::Mode mode;
     const char* modeText = item["mode"] | "normal";
     if (!Schedule::parseMode(modeText, mode)) return false;
-    loaded.modes[index].mode = mode;
-    loaded.modes[index].expiresAt = item["expiresAt"] | 0UL;
+    snapshot.modes[index].mode = mode;
+    snapshot.modes[index].expiresAt = item["expiresAt"] | 0UL;
     const char* profile = item["profile"] | "normal";
-    if (strlen(profile) >= sizeof(loaded.modes[index].profile)) return false;
-    strlcpy(loaded.modes[index].profile, profile,
-            sizeof(loaded.modes[index].profile));
+    if (strlen(profile) >= sizeof(snapshot.modes[index].profile)) return false;
+    strlcpy(snapshot.modes[index].profile, profile,
+            sizeof(snapshot.modes[index].profile));
     ++index;
   }
   Schedule::Validation validation;
-  if (!Schedule::replaceSchedule(loaded, validation)) return false;
-  snapshot = loaded;
+  if (!Schedule::replaceSchedule(snapshot, validation)) return false;
   return true;
 }
 }  // namespace
@@ -128,6 +159,7 @@ bool save(const Schedule::Snapshot& snapshot) {
     item["section"] = event.section;
     item["days"] = event.daysMask;
     item["time"] = event.time;
+    item["label"] = event.label;
     item["profile"] = event.profile;
     item["pattern"] = static_cast<uint8_t>(event.pattern);
   }
@@ -139,6 +171,23 @@ bool save(const Schedule::Snapshot& snapshot) {
     item["date"] = exception.date;
     item["profile"] = exception.profile;
     item["silent"] = exception.silent;
+  }
+  JsonArray profiles = document.createNestedArray("profiles");
+  for (uint8_t index = 0; index < snapshot.profileCount; ++index) {
+    const Schedule::Profile& profile = snapshot.profiles[index];
+    JsonObject item = profiles.createNestedObject();
+    item["section"] = profile.section;
+    item["id"] = profile.id;
+    item["name"] = profile.name;
+  }
+  JsonArray dayProfiles = document.createNestedArray("dayProfiles");
+  for (uint8_t section = 0; section < Schedule::sectionCount; ++section) {
+    for (uint8_t weekday = 0; weekday < 7; ++weekday) {
+      JsonObject item = dayProfiles.createNestedObject();
+      item["section"] = section;
+      item["weekday"] = weekday;
+      item["profile"] = snapshot.dayProfiles[section][weekday];
+    }
   }
   JsonArray modes = document.createNestedArray("modes");
   for (uint8_t index = 0; index < Schedule::sectionCount; ++index) {
