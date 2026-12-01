@@ -37,9 +37,10 @@ void begin() {
   if (loggerMutex == nullptr) loggerMutex = xSemaphoreCreateMutex();
 }
 
-void bell(uint8_t section, const char* source) {
+void bell(uint8_t section, const char* source, const char* label) {
   char message[entrySize];
-  snprintf(message, sizeof(message), "section=%u source=%s", section + 1, source);
+  snprintf(message, sizeof(message), "section=%u source=%s label=%s",
+           section + 1, source, label == nullptr ? "Manuelle" : label);
   appendEntry("sonnerie", message);
 }
 
