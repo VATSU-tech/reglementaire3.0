@@ -55,6 +55,7 @@
   <main id="app" hidden>
     <nav class="tabs" aria-label="Navigation">
       <button class="tab active" data-view="planning">Planning</button>
+      <button class="tab" data-view="profiles">Profils</button>
       <button class="tab" data-view="modes">Modes</button>
       <button class="tab" data-view="etat">État</button>
       <button class="tab" data-view="journal">Journal</button>
@@ -66,7 +67,6 @@
           <p class="section-name">Horaires</p>
           <h2>Planning des sonneries</h2>
         </div>
-        <button id="addEvent" class="primary">Ajouter une sonnerie</button>
       </div>
       <div id="events" class="event-list"></div>
       <div class="actions">
@@ -76,6 +76,18 @@
           <input id="importPlanning" type="file" accept="application/json" hidden>
         </label>
       </div>
+    </section>
+
+    <section id="profiles" class="view">
+      <div class="toolbar">
+        <div>
+          <p class="section-name">Horaires par institution</p>
+          <h2>Profils hebdomadaires</h2>
+        </div>
+        <button id="saveProfiles" class="primary" type="button">Enregistrer les profils</button>
+      </div>
+      <p class="form-help">Les sonneries appartiennent à un profil de leur institution. Chaque profil peut être affecté aux jours souhaités.</p>
+      <div id="profileGroups" class="profile-groups"></div>
     </section>
 
     <section id="modes" class="view">
@@ -103,6 +115,9 @@
             <option value="manuel">Manuel</option>
           </select>
         </label>
+        <label id="modeProfileField">Profil actif
+          <select id="modeProfile"></select>
+        </label>
         <label>Durée
           <select id="modeDuration">
             <option value="today">Aujourd'hui</option>
@@ -118,6 +133,25 @@
         <div><p class="section-name">Synchronisation</p><h2>État du système</h2></div>
       </div>
       <dl id="stateGrid" class="state-grid"></dl>
+      <section class="rtc-panel">
+        <div>
+          <p class="section-name">Horloge temps réel</p>
+          <h3 id="rtcDateTime">Lecture du RTC…</h3>
+          <p id="rtcDifference" class="rtc-detail"></p>
+          <p id="rtcLastSet" class="rtc-detail"></p>
+        </div>
+        <button id="syncRtc" class="primary" type="button">Synchroniser avec l’heure du navigateur</button>
+        <form id="manualRtcForm" class="rtc-form">
+          <label>Date
+            <input id="rtcDate" type="date" min="2000-01-01" max="2099-12-31" required>
+          </label>
+          <label>Heure
+            <input id="rtcTime" type="time" step="1" required>
+          </label>
+          <button class="secondary" type="submit">Régler manuellement</button>
+        </form>
+        <p id="rtcError" class="auth-error" role="alert"></p>
+      </section>
     </section>
 
     <section id="journal" class="view">
