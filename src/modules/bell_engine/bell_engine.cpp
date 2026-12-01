@@ -15,10 +15,13 @@ bool bellActive = false;
 bool relayEnabled = false;
 uint32_t relayStarted = 0;
 uint32_t relayDuration = 0;
-uint32_t lastMinuteKey[Schedule::sectionCount] = {UINT32_MAX, UINT32_MAX,
-                                                    UINT32_MAX};
+uint32_t suppressedBootMinute = UINT32_MAX;
+uint32_t seenClockRevision = 0;
+uint32_t lastFiredDate[Schedule::maxEvents] = {};
+uint32_t lastEventSignature[Schedule::maxEvents] = {};
 uint32_t lastManualAt = 0;
 constexpr uint32_t manualCooldownMs = 1000;
+Schedule::Snapshot currentPlan = {};
 
 uint8_t dayMask(uint8_t dayOfWeek) {
   return static_cast<uint8_t>(1U << ((dayOfWeek + 6U) % 7U));
@@ -28,19 +31,37 @@ uint32_t minuteKey(const DateTime& now) {
   return now.unixtime() / 60U;
 }
 
-bool modeAllows(const Schedule::SectionMode& mode, const char* profile,
-                uint32_t currentTime) {
-  if (mode.mode == Schedule::Mode::Silence ||
-      mode.mode == Schedule::Mode::Manual) return false;
-  if (mode.expiresAt != 0 && currentTime >= mode.expiresAt) return true;
-  if (mode.mode == Schedule::Mode::Special) {
-    return strcmp(mode.profile, profile) == 0;
+uint32_t localDateKey(const DateTime& now) {
+  return static_cast<uint32_t>(now.year()) * 10000U +
+         static_cast<uint32_t>(now.month()) * 100U + now.day();
+}
+
+uint32_t eventSignature(const Schedule::Event& event) {
+  uint32_t hash = 2166136261UL;
+  const char* values[] = {event.time, event.profile};
+  hash = (hash ^ event.section) * 16777619UL;
+  hash = (hash ^ event.daysMask) * 16777619UL;
+  hash = (hash ^ static_cast<uint8_t>(event.enabled)) * 16777619UL;
+  for (const char* value : values) {
+    while (*value != '\0') hash = (hash ^ static_cast<uint8_t>(*value++)) * 16777619UL;
   }
-  return strcmp(profile, "normal") == 0;
+  return hash;
+}
+
+const char* activeProfile(const Schedule::Snapshot& plan, uint8_t section,
+                          uint8_t rtcWeekday, uint32_t currentTime) {
+  const Schedule::SectionMode& mode = plan.modes[section];
+  if (mode.mode == Schedule::Mode::Silence ||
+      mode.mode == Schedule::Mode::Manual) return nullptr;
+  if (mode.mode == Schedule::Mode::Special &&
+      (mode.expiresAt == 0 || currentTime < mode.expiresAt)) {
+    return mode.profile;
+  }
+  return Schedule::profileForDay(plan, section, rtcWeekday);
 }
 
 void activateBell(uint8_t section, Schedule::BellPattern pattern,
-                  uint32_t now) {
+                  uint32_t now, const char* label) {
   bellActive = true;
   relayEnabled = !simulation;
   relayStarted = now;
@@ -53,7 +74,7 @@ void activateBell(uint8_t section, Schedule::BellPattern pattern,
     case Schedule::BellPattern::Short: Buzzer::play(Buzzer::Pattern::BellShort); break;
     case Schedule::BellPattern::Double: Buzzer::play(Buzzer::Pattern::BellDouble); break;
   }
-  Logger::bell(section, simulation ? "simulation" : "auto");
+  Logger::bell(section, simulation ? "simulation" : "auto", label);
 }
 
 void deactivateRelay() {
@@ -69,6 +90,14 @@ namespace BellEngine {
 void begin() {
   bellActive = false;
   relayEnabled = false;
+  for (uint8_t index = 0; index < Schedule::maxEvents; ++index) {
+    lastFiredDate[index] = UINT32_MAX;
+    lastEventSignature[index] = 0;
+  }
+  seenClockRevision = RtcClock::timeChangeRevision();
+  if (RtcClock::isAvailable()) {
+    suppressedBootMinute = minuteKey(RtcClock::now());
+  }
 }
 
 void update(uint32_t now) {
@@ -78,21 +107,37 @@ void update(uint32_t now) {
   const DateTime currentTime = RtcClock::now();
   const uint32_t key = minuteKey(currentTime);
   const uint8_t today = dayMask(currentTime.dayOfTheWeek());
-  const Schedule::Snapshot plan = Schedule::getSnapshot();
+  const uint32_t dateKey = localDateKey(currentTime);
+  const uint32_t clockRevision = RtcClock::timeChangeRevision();
+  if (clockRevision != seenClockRevision) {
+    seenClockRevision = clockRevision;
+    suppressedBootMinute = UINT32_MAX;
+    Logger::add("horloge", "Correction RTC detectee; doublons du jour bloques");
+  }
+  Schedule::getSnapshot(currentPlan);
+  const Schedule::Snapshot& plan = currentPlan;
   for (uint8_t index = 0; index < plan.eventCount; ++index) {
     const Schedule::Event& event = plan.events[index];
-    if (!event.enabled || (event.daysMask & today) == 0 ||
+    const uint32_t signature = eventSignature(event);
+    if (signature != lastEventSignature[index]) {
+      lastEventSignature[index] = signature;
+      lastFiredDate[index] = UINT32_MAX;
+    }
+    const char* profile =
+        activeProfile(plan, event.section, currentTime.dayOfTheWeek(),
+                      currentTime.unixtime());
+    if (key == suppressedBootMinute || !event.enabled ||
+        (event.daysMask & today) == 0 ||
         event.time[0] != (currentTime.hour() / 10 + '0') ||
         event.time[1] != (currentTime.hour() % 10 + '0') ||
         event.time[3] != (currentTime.minute() / 10 + '0') ||
         event.time[4] != (currentTime.minute() % 10 + '0') ||
-        lastMinuteKey[event.section] == key ||
-        !modeAllows(plan.modes[event.section], event.profile,
-                    currentTime.unixtime())) {
+        lastFiredDate[index] == dateKey ||
+        profile == nullptr || strcmp(profile, event.profile) != 0) {
       continue;
     }
-    lastMinuteKey[event.section] = key;
-    activateBell(event.section, event.pattern, now);
+    lastFiredDate[index] = dateKey;
+    activateBell(event.section, event.pattern, now, event.label);
   }
 }
 
@@ -102,12 +147,13 @@ bool requestManual(uint8_t sectionMask) {
     return false;
   }
   lastManualAt = now;
-  const Schedule::Snapshot plan = Schedule::getSnapshot();
+  Schedule::SectionMode modes[Schedule::sectionCount] = {};
+  Schedule::getModes(modes);
   bool requested = false;
   for (uint8_t section = 0; section < Schedule::sectionCount; ++section) {
     if ((sectionMask & (1U << section)) == 0 ||
-        plan.modes[section].mode == Schedule::Mode::Silence) continue;
-    activateBell(section, Schedule::BellPattern::Short, now);
+        modes[section].mode == Schedule::Mode::Silence) continue;
+    activateBell(section, Schedule::BellPattern::Short, now, "Manuelle");
     requested = true;
   }
   return requested;
