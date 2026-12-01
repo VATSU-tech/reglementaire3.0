@@ -6,7 +6,10 @@ namespace Schedule {
 constexpr uint8_t sectionCount = 3;
 constexpr uint8_t maxEvents = 48;
 constexpr uint8_t maxExceptions = 24;
+constexpr uint8_t maxProfiles = 24;
 constexpr uint8_t profileLength = 20;
+constexpr uint8_t labelMaxCharacters = 24;
+constexpr uint8_t labelLength = labelMaxCharacters * 2 + 1;
 
 enum class Mode : uint8_t { Normal, Special, Silence, Manual };
 enum class BellPattern : uint8_t { Long, Short, Double };
@@ -16,6 +19,7 @@ struct Event {
   uint8_t section;
   uint8_t daysMask;
   char time[6];
+  char label[labelLength];
   char profile[profileLength];
   BellPattern pattern;
 };
@@ -25,6 +29,12 @@ struct Exception {
   char date[11];
   char profile[profileLength];
   bool silent;
+};
+
+struct Profile {
+  uint8_t section;
+  char id[profileLength];
+  char name[labelLength];
 };
 
 struct SectionMode {
@@ -38,6 +48,9 @@ struct Snapshot {
   Event events[maxEvents];
   uint8_t exceptionCount;
   Exception exceptions[maxExceptions];
+  uint8_t profileCount;
+  Profile profiles[maxProfiles];
+  char dayProfiles[sectionCount][7][profileLength];
   SectionMode modes[sectionCount];
 };
 
@@ -47,16 +60,24 @@ enum class Validation : uint8_t {
   InvalidSection,
   InvalidTime,
   InvalidDate,
+  InvalidLabel,
   InvalidPattern,
   Overlap,
-  InvalidMode
+  InvalidMode,
+  InvalidProfile,
+  ProfileInUse
 };
 
 void begin();
-Snapshot getSnapshot();
-bool replaceSchedule(const Snapshot& candidate, Validation& result);
+void getSnapshot(Snapshot& output);
+void getModes(SectionMode output[sectionCount]);
+bool replaceSchedule(Snapshot& candidate, Validation& result);
 void setModes(const SectionMode modes[sectionCount]);
 const char* validationMessage(Validation validation);
 const char* modeName(Mode mode);
 bool parseMode(const char* text, Mode& mode);
+const char* profileForDay(const Snapshot& snapshot, uint8_t section,
+                          uint8_t rtcDayOfWeek);
+bool profileExists(const Snapshot& snapshot, uint8_t section,
+                   const char* profileId);
 }  // namespace Schedule

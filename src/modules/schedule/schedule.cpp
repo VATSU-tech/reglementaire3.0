@@ -1,6 +1,7 @@
 #include "schedule.h"
 
 #include <cstring>
+#include <stdio.h>
 
 #include <freertos/FreeRTOS.h>
 #include <freertos/semphr.h>
@@ -36,6 +37,77 @@ uint16_t minuteOfDay(const char* time) {
   return static_cast<uint16_t>((time[0] - '0') * 600 + (time[1] - '0') * 60 +
                                (time[3] - '0') * 10 + time[4] - '0');
 }
+
+size_t utf8CharacterCount(const char* text, size_t capacity) {
+  size_t count = 0;
+  for (size_t index = 0; index < capacity && text[index] != '\0'; ++index) {
+    if ((static_cast<uint8_t>(text[index]) & 0xC0U) != 0x80U) ++count;
+  }
+  return count;
+}
+
+bool isBlank(const char* text) {
+  for (size_t index = 0; text[index] != '\0'; ++index) {
+    if (text[index] != ' ' && text[index] != '\t' &&
+        text[index] != '\r' && text[index] != '\n') {
+      return false;
+    }
+  }
+  return true;
+}
+
+bool validProfileId(const char* profileId) {
+  for (size_t index = 0; profileId[index] != '\0'; ++index) {
+    const char character = profileId[index];
+    if (!((character >= 'a' && character <= 'z') ||
+          (character >= '0' && character <= '9') || character == '-')) {
+      return false;
+    }
+  }
+  return profileId[0] != '\0' && profileId[0] != '-' &&
+         profileId[strlen(profileId) - 1] != '-';
+}
+
+bool profileIndex(const Schedule::Snapshot& snapshot, uint8_t section,
+                  const char* profileId, uint8_t& foundIndex) {
+  for (uint8_t index = 0; index < snapshot.profileCount; ++index) {
+    const Schedule::Profile& profile = snapshot.profiles[index];
+    if (profile.section == section && strcmp(profile.id, profileId) == 0) {
+      foundIndex = index;
+      return true;
+    }
+  }
+  return false;
+}
+
+void addDefaultProfile(Schedule::Snapshot& snapshot, uint8_t section) {
+  if (snapshot.profileCount >= Schedule::maxProfiles) return;
+  Schedule::Profile& profile = snapshot.profiles[snapshot.profileCount++];
+  profile.section = section;
+  snprintf(profile.id, sizeof(profile.id), "normal");
+  snprintf(profile.name, sizeof(profile.name), "Normal");
+}
+
+void addProfileIfMissing(Schedule::Snapshot& snapshot, uint8_t section,
+                        const char* profileId) {
+  if (strnlen(profileId, Schedule::profileLength) == 0 ||
+      strnlen(profileId, Schedule::profileLength) >= Schedule::profileLength ||
+      Schedule::profileExists(snapshot, section, profileId) ||
+      snapshot.profileCount >= Schedule::maxProfiles) {
+    return;
+  }
+  Schedule::Profile& profile = snapshot.profiles[snapshot.profileCount++];
+  profile.section = section;
+  snprintf(profile.id, sizeof(profile.id), "%s", profileId);
+  snprintf(profile.name, sizeof(profile.name), "%s", profileId);
+}
+
+bool hasProfileForSection(const Schedule::Snapshot& snapshot, uint8_t section) {
+  for (uint8_t index = 0; index < snapshot.profileCount; ++index) {
+    if (snapshot.profiles[index].section == section) return true;
+  }
+  return false;
+}
 }  // namespace
 
 namespace Schedule {
@@ -46,23 +118,108 @@ void begin() {
   }
 }
 
-Snapshot getSnapshot() {
-  Snapshot copy = {};
-  if (scheduleMutex == nullptr) return current;
+void getSnapshot(Snapshot& output) {
+  if (scheduleMutex == nullptr) {
+    output = current;
+    return;
+  }
   xSemaphoreTake(scheduleMutex, portMAX_DELAY);
-  copy = current;
+  output = current;
   xSemaphoreGive(scheduleMutex);
-  return copy;
 }
 
-bool replaceSchedule(const Snapshot& candidate, Validation& result) {
+void getModes(SectionMode output[sectionCount]) {
+  if (scheduleMutex == nullptr) {
+    for (uint8_t index = 0; index < sectionCount; ++index) {
+      output[index] = current.modes[index];
+    }
+    return;
+  }
+  xSemaphoreTake(scheduleMutex, portMAX_DELAY);
+  for (uint8_t index = 0; index < sectionCount; ++index) {
+    output[index] = current.modes[index];
+  }
+  xSemaphoreGive(scheduleMutex);
+}
+
+bool replaceSchedule(Snapshot& candidate, Validation& result) {
   if (candidate.eventCount > maxEvents ||
-      candidate.exceptionCount > maxExceptions) {
+      candidate.exceptionCount > maxExceptions ||
+      candidate.profileCount > maxProfiles) {
     result = Validation::TooManyItems;
     return false;
   }
+
+  const bool legacyProfiles = candidate.profileCount == 0;
+  for (uint8_t section = 0; section < sectionCount; ++section) {
+    if (!hasProfileForSection(candidate, section)) addDefaultProfile(candidate, section);
+  }
+  if (legacyProfiles) {
+    for (uint8_t index = 0; index < candidate.eventCount; ++index) {
+      addProfileIfMissing(candidate, candidate.events[index].section,
+                          candidate.events[index].profile);
+    }
+    for (uint8_t section = 0; section < sectionCount; ++section) {
+      if (candidate.modes[section].mode == Mode::Special) {
+        addProfileIfMissing(candidate, section,
+                            candidate.modes[section].profile);
+      }
+    }
+  }
+  if (candidate.profileCount > maxProfiles) {
+    result = Validation::TooManyItems;
+    return false;
+  }
+
+  for (uint8_t index = 0; index < candidate.profileCount; ++index) {
+    const Profile& profile = candidate.profiles[index];
+    if (profile.section >= sectionCount ||
+        strnlen(profile.id, sizeof(profile.id)) == 0 ||
+        strnlen(profile.id, sizeof(profile.id)) >= sizeof(profile.id) ||
+        !validProfileId(profile.id) ||
+        strnlen(profile.name, sizeof(profile.name)) == 0 ||
+        strnlen(profile.name, sizeof(profile.name)) >= sizeof(profile.name) ||
+        isBlank(profile.name) ||
+        utf8CharacterCount(profile.name, sizeof(profile.name)) >
+            labelMaxCharacters) {
+      result = Validation::InvalidProfile;
+      return false;
+    }
+    for (uint8_t previous = 0; previous < index; ++previous) {
+      if (candidate.profiles[previous].section == profile.section &&
+          strcmp(candidate.profiles[previous].id, profile.id) == 0) {
+        result = Validation::InvalidProfile;
+        return false;
+      }
+    }
+  }
+
+  for (uint8_t section = 0; section < sectionCount; ++section) {
+    uint8_t firstProfileIndex = 0;
+    while (firstProfileIndex < candidate.profileCount &&
+           candidate.profiles[firstProfileIndex].section != section) {
+      ++firstProfileIndex;
+    }
+    if (firstProfileIndex >= candidate.profileCount) {
+      result = Validation::InvalidProfile;
+      return false;
+    }
+    for (uint8_t weekday = 0; weekday < 7; ++weekday) {
+      char* assignedProfile = candidate.dayProfiles[section][weekday];
+      if (strnlen(assignedProfile, profileLength) == 0) {
+        strlcpy(assignedProfile, candidate.profiles[firstProfileIndex].id,
+                profileLength);
+      }
+      uint8_t assignedIndex = 0;
+      if (!profileIndex(candidate, section, assignedProfile, assignedIndex)) {
+        result = Validation::ProfileInUse;
+        return false;
+      }
+    }
+  }
+
   for (uint8_t i = 0; i < candidate.eventCount; ++i) {
-    const Event& event = candidate.events[i];
+    Event& event = candidate.events[i];
     if (event.section >= sectionCount) {
       result = Validation::InvalidSection;
       return false;
@@ -71,8 +228,23 @@ bool replaceSchedule(const Snapshot& candidate, Validation& result) {
       result = Validation::InvalidTime;
       return false;
     }
+    const size_t labelSize = strnlen(event.label, sizeof(event.label));
+    if (labelSize == 0 || isBlank(event.label)) {
+      snprintf(event.label, sizeof(event.label), "Sonnerie %s", event.time);
+    } else if (labelSize >= sizeof(event.label) ||
+               utf8CharacterCount(event.label, sizeof(event.label)) >
+                   labelMaxCharacters) {
+      result = Validation::InvalidLabel;
+      return false;
+    }
     if (event.pattern > BellPattern::Double) {
       result = Validation::InvalidPattern;
+      return false;
+    }
+    uint8_t eventProfileIndex = 0;
+    if (!profileIndex(candidate, event.section, event.profile,
+                      eventProfileIndex)) {
+      result = Validation::ProfileInUse;
       return false;
     }
     for (uint8_t j = 0; j < i; ++j) {
@@ -97,6 +269,14 @@ bool replaceSchedule(const Snapshot& candidate, Validation& result) {
     if (candidate.modes[i].mode > Mode::Manual) {
       result = Validation::InvalidMode;
       return false;
+    }
+    if (candidate.modes[i].mode == Mode::Special) {
+      uint8_t activeProfileIndex = 0;
+      if (!profileIndex(candidate, i, candidate.modes[i].profile,
+                        activeProfileIndex)) {
+        result = Validation::ProfileInUse;
+        return false;
+      }
     }
   }
   if (scheduleMutex == nullptr) begin();
@@ -126,6 +306,9 @@ const char* validationMessage(Validation validation) {
     case Validation::InvalidPattern: return "Motif de sonnerie invalide";
     case Validation::Overlap: return "Deux sonneries se chevauchent";
     case Validation::InvalidMode: return "Mode invalide";
+    case Validation::InvalidProfile: return "Profil invalide";
+    case Validation::ProfileInUse: return "Profil utilise par des sonneries, un jour ou un mode actif";
+    case Validation::InvalidLabel: return "Le libelle ne doit pas depasser 24 caracteres";
   }
   return "Erreur de validation";
 }
@@ -147,5 +330,18 @@ bool parseMode(const char* text, Mode& mode) {
   else if (strcmp(text, "manuel") == 0) mode = Mode::Manual;
   else return false;
   return true;
+}
+
+const char* profileForDay(const Snapshot& snapshot, uint8_t section,
+                          uint8_t rtcDayOfWeek) {
+  if (section >= sectionCount) return "";
+  const uint8_t weekday = static_cast<uint8_t>((rtcDayOfWeek + 6U) % 7U);
+  return snapshot.dayProfiles[section][weekday];
+}
+
+bool profileExists(const Snapshot& snapshot, uint8_t section,
+                   const char* profileId) {
+  uint8_t index = 0;
+  return profileIndex(snapshot, section, profileId, index);
 }
 }  // namespace Schedule
