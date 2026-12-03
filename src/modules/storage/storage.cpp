@@ -2,14 +2,32 @@
 
 #include <ArduinoJson.h>
 #include <LittleFS.h>
+#include <cstring>
 #include <stddef.h>
 #include <stdint.h>
+#include <stdio.h>
 
 namespace {
 constexpr char primaryPath[] = "/planning.json";
 constexpr char backupPath[] = "/planning.bak";
 constexpr size_t jsonCapacity = 16384;
 bool filesystemReady = false;
+
+void addLegacyScheduleMode(Schedule::Snapshot& snapshot, uint8_t section,
+                           const char* modeId) {
+  if (section >= Schedule::sectionCount || modeId[0] == '\0' ||
+      Schedule::scheduleModeExists(snapshot, section, modeId) ||
+      snapshot.modeCount >= Schedule::maxModes) {
+    return;
+  }
+  Schedule::ScheduleMode& mode = snapshot.scheduleModes[snapshot.modeCount++];
+  mode.section = section;
+  strlcpy(mode.id, modeId, sizeof(mode.id));
+  snprintf(mode.name, sizeof(mode.name), "%s", modeId);
+  if (strcmp(modeId, "normal") == 0) {
+    strlcpy(mode.name, "Normal", sizeof(mode.name));
+  }
+}
 
 class Crc32Print : public Print {
  public:
@@ -59,13 +77,13 @@ bool readFile(const char* path, Schedule::Snapshot& snapshot) {
     event.daysMask = item["days"] | 0;
     const char* time = item["time"] | "";
     const char* label = item["label"] | "";
-    const char* profile = item["profile"] | "normal";
+    const char* modeId = item["modeId"] | item["profile"] | "normal";
     if (strlen(time) >= sizeof(event.time) ||
         strlen(label) >= sizeof(event.label) ||
-        strlen(profile) >= sizeof(event.profile)) return false;
+        strlen(modeId) >= sizeof(event.modeId)) return false;
     strlcpy(event.time, time, sizeof(event.time));
     strlcpy(event.label, label, sizeof(event.label));
-    strlcpy(event.profile, profile, sizeof(event.profile));
+    strlcpy(event.modeId, modeId, sizeof(event.modeId));
     event.pattern = static_cast<Schedule::BellPattern>(
         item["pattern"] | static_cast<uint8_t>(Schedule::BellPattern::Short));
   }
@@ -79,40 +97,47 @@ bool readFile(const char* path, Schedule::Snapshot& snapshot) {
     exception.enabled = item["enabled"] | false;
     exception.silent = item["silent"] | false;
     const char* date = item["date"] | "";
-    const char* profile = item["profile"] | "normal";
+    const char* modeId = item["modeId"] | item["profile"] | "normal";
     if (strlen(date) >= sizeof(exception.date) ||
-        strlen(profile) >= sizeof(exception.profile)) return false;
+        strlen(modeId) >= sizeof(exception.modeId)) return false;
     strlcpy(exception.date, date, sizeof(exception.date));
-    strlcpy(exception.profile, profile, sizeof(exception.profile));
+    strlcpy(exception.modeId, modeId, sizeof(exception.modeId));
   }
 
-  JsonArrayConst profiles = document["profiles"].as<JsonArrayConst>();
-  if (profiles.size() > Schedule::maxProfiles) return false;
-  snapshot.profileCount = static_cast<uint8_t>(profiles.size());
+  // Les anciennes sauvegardes utilisaient les cles de profils.
+  const bool legacyModeFormat =
+      !document["scheduleModes"].is<JsonArrayConst>();
+  JsonArrayConst scheduleModes = !legacyModeFormat
+      ? document["scheduleModes"].as<JsonArrayConst>()
+      : document["profiles"].as<JsonArrayConst>();
+  if (scheduleModes.size() > Schedule::maxModes) return false;
+  snapshot.modeCount = static_cast<uint8_t>(scheduleModes.size());
   index = 0;
-  for (JsonObjectConst item : profiles) {
-    Schedule::Profile& profile = snapshot.profiles[index++];
-    profile.section = item["section"] | 0;
+  for (JsonObjectConst item : scheduleModes) {
+    Schedule::ScheduleMode& mode = snapshot.scheduleModes[index++];
+    mode.section = item["section"] | 0;
     const char* id = item["id"] | "";
     const char* name = item["name"] | "";
-    if (strlen(id) >= sizeof(profile.id) ||
-        strlen(name) >= sizeof(profile.name)) return false;
-    strlcpy(profile.id, id, sizeof(profile.id));
-    strlcpy(profile.name, name, sizeof(profile.name));
+    if (strlen(id) >= sizeof(mode.id) ||
+        strlen(name) >= sizeof(mode.name)) return false;
+    strlcpy(mode.id, id, sizeof(mode.id));
+    strlcpy(mode.name, name, sizeof(mode.name));
   }
 
-  JsonArrayConst dayProfiles = document["dayProfiles"].as<JsonArrayConst>();
-  if (dayProfiles.size() > Schedule::sectionCount * 7) return false;
-  for (JsonObjectConst item : dayProfiles) {
+  JsonArrayConst dayModes = document["dayModes"].is<JsonArrayConst>()
+      ? document["dayModes"].as<JsonArrayConst>()
+      : document["dayProfiles"].as<JsonArrayConst>();
+  if (dayModes.size() > Schedule::sectionCount * 7) return false;
+  for (JsonObjectConst item : dayModes) {
     const uint8_t section = item["section"] | Schedule::sectionCount;
     const uint8_t weekday = item["weekday"] | 7;
-    const char* profile = item["profile"] | "";
+    const char* modeId = item["modeId"] | item["profile"] | "";
     if (section >= Schedule::sectionCount || weekday >= 7 ||
-        strlen(profile) >= sizeof(snapshot.dayProfiles[section][weekday])) {
+        strlen(modeId) >= sizeof(snapshot.dayModes[section][weekday])) {
       return false;
     }
-    strlcpy(snapshot.dayProfiles[section][weekday], profile,
-            sizeof(snapshot.dayProfiles[section][weekday]));
+    strlcpy(snapshot.dayModes[section][weekday], modeId,
+            sizeof(snapshot.dayModes[section][weekday]));
   }
 
   JsonArrayConst modes = document["modes"].as<JsonArrayConst>();
@@ -124,11 +149,23 @@ bool readFile(const char* path, Schedule::Snapshot& snapshot) {
     if (!Schedule::parseMode(modeText, mode)) return false;
     snapshot.modes[index].mode = mode;
     snapshot.modes[index].expiresAt = item["expiresAt"] | 0UL;
-    const char* profile = item["profile"] | "normal";
-    if (strlen(profile) >= sizeof(snapshot.modes[index].profile)) return false;
-    strlcpy(snapshot.modes[index].profile, profile,
-            sizeof(snapshot.modes[index].profile));
+    const char* modeId = item["modeId"] | item["profile"] | "normal";
+    if (strlen(modeId) >= sizeof(snapshot.modes[index].modeId)) return false;
+    strlcpy(snapshot.modes[index].modeId, modeId,
+            sizeof(snapshot.modes[index].modeId));
     ++index;
+  }
+  if (legacyModeFormat) {
+    for (uint8_t eventIndex = 0; eventIndex < snapshot.eventCount; ++eventIndex) {
+      const Schedule::Event& event = snapshot.events[eventIndex];
+      addLegacyScheduleMode(snapshot, event.section, event.modeId);
+    }
+    for (uint8_t section = 0; section < Schedule::sectionCount; ++section) {
+      if (snapshot.modes[section].mode == Schedule::Mode::Custom) {
+        addLegacyScheduleMode(snapshot, section,
+                              snapshot.modes[section].modeId);
+      }
+    }
   }
   Schedule::Validation validation;
   if (!Schedule::replaceSchedule(snapshot, validation)) return false;
@@ -160,7 +197,7 @@ bool save(const Schedule::Snapshot& snapshot) {
     item["days"] = event.daysMask;
     item["time"] = event.time;
     item["label"] = event.label;
-    item["profile"] = event.profile;
+    item["modeId"] = event.modeId;
     item["pattern"] = static_cast<uint8_t>(event.pattern);
   }
   JsonArray exceptions = document.createNestedArray("exceptions");
@@ -169,31 +206,31 @@ bool save(const Schedule::Snapshot& snapshot) {
     JsonObject item = exceptions.createNestedObject();
     item["enabled"] = exception.enabled;
     item["date"] = exception.date;
-    item["profile"] = exception.profile;
+    item["modeId"] = exception.modeId;
     item["silent"] = exception.silent;
   }
-  JsonArray profiles = document.createNestedArray("profiles");
-  for (uint8_t index = 0; index < snapshot.profileCount; ++index) {
-    const Schedule::Profile& profile = snapshot.profiles[index];
-    JsonObject item = profiles.createNestedObject();
-    item["section"] = profile.section;
-    item["id"] = profile.id;
-    item["name"] = profile.name;
+  JsonArray scheduleModes = document.createNestedArray("scheduleModes");
+  for (uint8_t index = 0; index < snapshot.modeCount; ++index) {
+    const Schedule::ScheduleMode& mode = snapshot.scheduleModes[index];
+    JsonObject item = scheduleModes.createNestedObject();
+    item["section"] = mode.section;
+    item["id"] = mode.id;
+    item["name"] = mode.name;
   }
-  JsonArray dayProfiles = document.createNestedArray("dayProfiles");
+  JsonArray dayModes = document.createNestedArray("dayModes");
   for (uint8_t section = 0; section < Schedule::sectionCount; ++section) {
     for (uint8_t weekday = 0; weekday < 7; ++weekday) {
-      JsonObject item = dayProfiles.createNestedObject();
+      JsonObject item = dayModes.createNestedObject();
       item["section"] = section;
       item["weekday"] = weekday;
-      item["profile"] = snapshot.dayProfiles[section][weekday];
+      item["modeId"] = snapshot.dayModes[section][weekday];
     }
   }
   JsonArray modes = document.createNestedArray("modes");
   for (uint8_t index = 0; index < Schedule::sectionCount; ++index) {
     JsonObject item = modes.createNestedObject();
     item["mode"] = Schedule::modeName(snapshot.modes[index].mode);
-    item["profile"] = snapshot.modes[index].profile;
+    item["modeId"] = snapshot.modes[index].modeId;
     item["expiresAt"] = snapshot.modes[index].expiresAt;
   }
   Crc32Print checksum;

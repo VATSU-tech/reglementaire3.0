@@ -74,7 +74,7 @@ bool applyScheduleDocument(JsonVariantConst document,
           item["pattern"] | static_cast<uint8_t>(Schedule::BellPattern::Short));
       if (!copyJsonText(item["time"], event.time, sizeof(event.time)) ||
           !copyJsonText(item["label"], event.label, sizeof(event.label)) ||
-          !copyJsonText(item["profile"], event.profile, sizeof(event.profile))) {
+          !copyJsonText(item["modeId"], event.modeId, sizeof(event.modeId))) {
         validation = Schedule::Validation::InvalidLabel;
         return false;
       }
@@ -94,42 +94,42 @@ bool applyScheduleDocument(JsonVariantConst document,
       exception.enabled = item["enabled"] | false;
       exception.silent = item["silent"] | false;
       if (!copyJsonText(item["date"], exception.date, sizeof(exception.date)) ||
-          !copyJsonText(item["profile"], exception.profile,
-                        sizeof(exception.profile))) {
+          !copyJsonText(item["modeId"], exception.modeId,
+                        sizeof(exception.modeId))) {
         validation = Schedule::Validation::InvalidDate;
         return false;
       }
     }
   }
 
-  if (document["profiles"].is<JsonArrayConst>()) {
-    JsonArrayConst profiles = document["profiles"].as<JsonArrayConst>();
-    if (profiles.size() > Schedule::maxProfiles) {
+  if (document["scheduleModes"].is<JsonArrayConst>()) {
+    JsonArrayConst modes = document["scheduleModes"].as<JsonArrayConst>();
+    if (modes.size() > Schedule::maxModes) {
       validation = Schedule::Validation::TooManyItems;
       return false;
     }
-    candidate.profileCount = static_cast<uint8_t>(profiles.size());
+    candidate.modeCount = static_cast<uint8_t>(modes.size());
     uint8_t index = 0;
-    for (JsonObjectConst item : profiles) {
-      Schedule::Profile& profile = candidate.profiles[index++];
-      profile.section = item["section"] | Schedule::sectionCount;
-      if (!copyJsonText(item["id"], profile.id, sizeof(profile.id)) ||
-          !copyJsonText(item["name"], profile.name, sizeof(profile.name))) {
-        validation = Schedule::Validation::InvalidProfile;
+    for (JsonObjectConst item : modes) {
+      Schedule::ScheduleMode& mode = candidate.scheduleModes[index++];
+      mode.section = item["section"] | Schedule::sectionCount;
+      if (!copyJsonText(item["id"], mode.id, sizeof(mode.id)) ||
+          !copyJsonText(item["name"], mode.name, sizeof(mode.name))) {
+        validation = Schedule::Validation::InvalidModeDefinition;
         return false;
       }
     }
   }
 
-  if (document["dayProfiles"].is<JsonArrayConst>()) {
-    JsonArrayConst assignments = document["dayProfiles"].as<JsonArrayConst>();
+  if (document["dayModes"].is<JsonArrayConst>()) {
+    JsonArrayConst assignments = document["dayModes"].as<JsonArrayConst>();
     bool assigned[Schedule::sectionCount][7] = {};
     for (uint8_t section = 0; section < Schedule::sectionCount; ++section) {
-      memset(candidate.dayProfiles[section], 0,
-             sizeof(candidate.dayProfiles[section]));
+      memset(candidate.dayModes[section], 0,
+             sizeof(candidate.dayModes[section]));
     }
     if (assignments.size() > Schedule::sectionCount * 7) {
-      validation = Schedule::Validation::InvalidProfile;
+      validation = Schedule::Validation::InvalidModeDefinition;
       return false;
     }
     for (JsonObjectConst item : assignments) {
@@ -137,9 +137,9 @@ bool applyScheduleDocument(JsonVariantConst document,
       const uint8_t weekday = item["weekday"] | 7;
       if (section >= Schedule::sectionCount || weekday >= 7 ||
           assigned[section][weekday] ||
-          !copyJsonText(item["profile"], candidate.dayProfiles[section][weekday],
-                        sizeof(candidate.dayProfiles[section][weekday]))) {
-        validation = Schedule::Validation::InvalidProfile;
+          !copyJsonText(item["modeId"], candidate.dayModes[section][weekday],
+                        sizeof(candidate.dayModes[section][weekday]))) {
+        validation = Schedule::Validation::InvalidModeDefinition;
         return false;
       }
       assigned[section][weekday] = true;
@@ -393,7 +393,7 @@ void configureApi() {
       item["days"] = source.daysMask;
       item["time"] = source.time;
       item["label"] = source.label;
-      item["profile"] = source.profile;
+      item["modeId"] = source.modeId;
       item["pattern"] = static_cast<uint8_t>(source.pattern);
     }
     JsonArray exceptions = document.createNestedArray("exceptions");
@@ -402,7 +402,7 @@ void configureApi() {
       JsonObject item = exceptions.createNestedObject();
       item["enabled"] = source.enabled;
       item["date"] = source.date;
-      item["profile"] = source.profile;
+      item["modeId"] = source.modeId;
       item["silent"] = source.silent;
     }
     sendJson(request, document);
@@ -416,7 +416,7 @@ void configureApi() {
   planningHandler->setMaxContentLength(16384);
   server.addHandler(planningHandler);
 
-  server.on("/api/profils", HTTP_GET, [](AsyncWebServerRequest* request) {
+  server.on("/api/modes-horaires", HTTP_GET, [](AsyncWebServerRequest* request) {
     if (!authenticated(request)) {
       request->send(401, "application/json",
                     "{\"ok\":false,\"error\":\"Authentification requise\"}");
@@ -425,32 +425,32 @@ void configureApi() {
     std::unique_ptr<Schedule::Snapshot> plan = getSnapshotForRequest(request);
     if (!plan) return;
     JsonDocument document;
-    JsonArray profiles = document.createNestedArray("profiles");
-    for (uint8_t index = 0; index < plan->profileCount; ++index) {
-      JsonObject item = profiles.createNestedObject();
-      item["section"] = plan->profiles[index].section;
-      item["id"] = plan->profiles[index].id;
-      item["name"] = plan->profiles[index].name;
+    JsonArray scheduleModes = document.createNestedArray("scheduleModes");
+    for (uint8_t index = 0; index < plan->modeCount; ++index) {
+      JsonObject item = scheduleModes.createNestedObject();
+      item["section"] = plan->scheduleModes[index].section;
+      item["id"] = plan->scheduleModes[index].id;
+      item["name"] = plan->scheduleModes[index].name;
     }
-    JsonArray dayProfiles = document.createNestedArray("dayProfiles");
+    JsonArray dayModes = document.createNestedArray("dayModes");
     for (uint8_t section = 0; section < Schedule::sectionCount; ++section) {
       for (uint8_t weekday = 0; weekday < 7; ++weekday) {
-        JsonObject item = dayProfiles.createNestedObject();
+        JsonObject item = dayModes.createNestedObject();
         item["section"] = section;
         item["weekday"] = weekday;
-        item["profile"] = plan->dayProfiles[section][weekday];
+        item["modeId"] = plan->dayModes[section][weekday];
       }
     }
     sendJson(request, document);
   });
 
-  auto* profilesHandler = new AsyncCallbackJsonWebHandler(
-      "/api/profils", [](AsyncWebServerRequest* request, JsonVariant& document) {
+  auto* scheduleModesHandler = new AsyncCallbackJsonWebHandler(
+      "/api/modes-horaires", [](AsyncWebServerRequest* request, JsonVariant& document) {
         saveScheduleRequest(request, document);
       });
-  profilesHandler->setMethod(HTTP_POST);
-  profilesHandler->setMaxContentLength(16384);
-  server.addHandler(profilesHandler);
+  scheduleModesHandler->setMethod(HTTP_POST);
+  scheduleModesHandler->setMaxContentLength(16384);
+  server.addHandler(scheduleModesHandler);
 
   server.on("/api/mode", HTTP_GET, [](AsyncWebServerRequest* request) {
     if (!authenticated(request)) {
@@ -465,7 +465,7 @@ void configureApi() {
     for (uint8_t index = 0; index < Schedule::sectionCount; ++index) {
       JsonObject item = modes.createNestedObject();
       item["mode"] = Schedule::modeName(plan->modes[index].mode);
-      item["profile"] = plan->modes[index].profile;
+      item["modeId"] = plan->modes[index].modeId;
       item["expiresAt"] = plan->modes[index].expiresAt;
     }
     sendJson(request, document);
@@ -485,7 +485,7 @@ void configureApi() {
                 return;
               }
               uint8_t scope = input["scope"] | 7;
-              const char* profile = input["profile"] | "normal";
+              const char* modeId = input["modeId"] | "normal";
               uint32_t expiresAt = input["expiresAt"] | 0UL;
               std::unique_ptr<Schedule::Snapshot> plan =
                   getSnapshotForRequest(request);
@@ -494,8 +494,8 @@ void configureApi() {
                 if ((scope & (1U << section)) == 0) continue;
                 plan->modes[section].mode = mode;
                 plan->modes[section].expiresAt = expiresAt;
-                strlcpy(plan->modes[section].profile, profile,
-                        sizeof(plan->modes[section].profile));
+                strlcpy(plan->modes[section].modeId, modeId,
+                        sizeof(plan->modes[section].modeId));
               }
               Schedule::Validation validation;
               if (!Schedule::replaceSchedule(*plan, validation)) {
@@ -505,7 +505,10 @@ void configureApi() {
                 sendJson(request, output, 400);
                 return;
               }
-              Logger::modeChange(Schedule::modeName(mode), "web", scope);
+              Logger::modeChange(
+                  mode == Schedule::Mode::Custom ? modeId
+                                                 : Schedule::modeName(mode),
+                  "web", scope);
               if (!Storage::save(*plan)) {
                 request->send(500, "application/json",
                               "{\"ok\":false,\"error\":\"Sauvegarde impossible\"}");

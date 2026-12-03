@@ -1,0 +1,495 @@
+{
+  "events": [
+    {
+      "enabled": true,
+      "section": 2,
+      "days": 127,
+      "time": "07:15",
+      "label": "Debut parade",
+      "pattern": 2,
+      "modeId": "normal"
+    },
+    {
+      "enabled": true,
+      "section": 2,
+      "days": 127,
+      "time": "07:30",
+      "label": "Debut premiere heure",
+      "pattern": 1,
+      "modeId": "normal"
+    },
+    {
+      "enabled": true,
+      "section": 2,
+      "days": 127,
+      "time": "08:20",
+      "label": "Debut deuxieme heure",
+      "pattern": 1,
+      "modeId": "normal"
+    },
+    {
+      "enabled": true,
+      "section": 2,
+      "days": 127,
+      "time": "09:10",
+      "label": "Debut troisieme heure",
+      "pattern": 1,
+      "modeId": "nouveau-profil"
+    },
+    {
+      "enabled": true,
+      "section": 2,
+      "days": 127,
+      "time": "10:00",
+      "label": "Recreation",
+      "pattern": 0,
+      "modeId": "nouveau-profil"
+    },
+    {
+      "enabled": true,
+      "section": 2,
+      "days": 127,
+      "time": "10:20",
+      "label": "Debut quatrieme heure",
+      "pattern": 1,
+      "modeId": "nouveau-profil"
+    },
+    {
+      "enabled": true,
+      "section": 2,
+      "days": 127,
+      "time": "11:10",
+      "label": "Debut cinqieme heure",
+      "pattern": 1,
+      "modeId": "nouveau-profil"
+    },
+    {
+      "enabled": true,
+      "section": 2,
+      "days": 127,
+      "time": "12:00",
+      "label": "Debut sixieme heure",
+      "pattern": 1,
+      "modeId": "nouveau-profil"
+    },
+    {
+      "enabled": true,
+      "section": 2,
+      "days": 127,
+      "time": "12:50",
+      "label": "pause",
+      "pattern": 0,
+      "modeId": "nouveau-profil"
+    },
+    {
+      "enabled": true,
+      "section": 2,
+      "days": 127,
+      "time": "13:10",
+      "label": "Debut septieme heure",
+      "pattern": 1,
+      "modeId": "nouveau-profil"
+    },
+    {
+      "enabled": true,
+      "section": 2,
+      "days": 127,
+      "time": "14:00",
+      "label": "Debut huitieme heure",
+      "pattern": 1,
+      "modeId": "nouveau-profil"
+    },
+    {
+      "enabled": true,
+      "section": 2,
+      "days": 127,
+      "time": "14:50",
+      "label": "Fin des cours",
+      "pattern": 0,
+      "modeId": "nouveau-profil"
+    },
+    {
+      "enabled": true,
+      "section": 2,
+      "days": 127,
+      "time": "15:00",
+      "label": "Sortie",
+      "pattern": 2,
+      "modeId": "nouveau-profil"
+    },
+    {
+      "enabled": true,
+      "section": 0,
+      "days": 127,
+      "time": "07:15",
+      "label": "Debut parade",
+      "pattern": 2,
+      "modeId": "normal"
+    },
+    {
+      "enabled": true,
+      "section": 0,
+      "days": 127,
+      "time": "07:30",
+      "label": "Debut premiere heure",
+      "pattern": 1,
+      "modeId": "normal"
+    },
+    {
+      "enabled": true,
+      "section": 0,
+      "days": 127,
+      "time": "08:20",
+      "label": "Debut deuxieme heure",
+      "pattern": 1,
+      "modeId": "normal"
+    },
+    {
+      "enabled": true,
+      "section": 0,
+      "days": 127,
+      "time": "09:10",
+      "label": "Debut troisieme heure",
+      "pattern": 1,
+      "modeId": "nouveau-profil"
+    },
+    {
+      "enabled": true,
+      "section": 0,
+      "days": 127,
+      "time": "10:00",
+      "label": "Recreation",
+      "pattern": 0,
+      "modeId": "nouveau-profil"
+    },
+    {
+      "enabled": true,
+      "section": 0,
+      "days": 127,
+      "time": "10:20",
+      "label": "Debut quatrieme heure",
+      "pattern": 1,
+      "modeId": "nouveau-profil"
+    },
+    {
+      "enabled": true,
+      "section": 0,
+      "days": 127,
+      "time": "11:10",
+      "label": "Debut cinqieme heure",
+      "pattern": 1,
+      "modeId": "nouveau-profil"
+    },
+    {
+      "enabled": true,
+      "section": 0,
+      "days": 127,
+      "time": "12:00",
+      "label": "Debut sixieme heure",
+      "pattern": 1,
+      "modeId": "nouveau-profil"
+    },
+    {
+      "enabled": true,
+      "section": 0,
+      "days": 127,
+      "time": "12:50",
+      "label": "pause",
+      "pattern": 0,
+      "modeId": "nouveau-profil"
+    },
+    {
+      "enabled": true,
+      "section": 0,
+      "days": 127,
+      "time": "13:10",
+      "label": "Debut septieme heure",
+      "pattern": 1,
+      "modeId": "nouveau-profil"
+    },
+    {
+      "enabled": true,
+      "section": 0,
+      "days": 127,
+      "time": "14:00",
+      "label": "Debut huitieme heure",
+      "pattern": 1,
+      "modeId": "nouveau-profil"
+    },
+    {
+      "enabled": true,
+      "section": 0,
+      "days": 127,
+      "time": "14:50",
+      "label": "Fin des cours",
+      "pattern": 0,
+      "modeId": "nouveau-profil"
+    },
+    {
+      "enabled": true,
+      "section": 0,
+      "days": 127,
+      "time": "15:00",
+      "label": "Sortie",
+      "pattern": 2,
+      "modeId": "nouveau-profil"
+    },
+    {
+      "enabled": true,
+      "section": 1,
+      "days": 127,
+      "time": "07:15",
+      "label": "Debut parade",
+      "pattern": 2,
+      "modeId": "normal"
+    },
+    {
+      "enabled": true,
+      "section": 1,
+      "days": 127,
+      "time": "07:30",
+      "label": "Debut premiere heure",
+      "pattern": 1,
+      "modeId": "normal"
+    },
+    {
+      "enabled": true,
+      "section": 1,
+      "days": 127,
+      "time": "08:20",
+      "label": "Debut deuxieme heure",
+      "pattern": 1,
+      "modeId": "normal"
+    },
+    {
+      "enabled": true,
+      "section": 1,
+      "days": 127,
+      "time": "09:10",
+      "label": "Debut troisieme heure",
+      "pattern": 1,
+      "modeId": "nouveau-profil"
+    },
+    {
+      "enabled": true,
+      "section": 1,
+      "days": 127,
+      "time": "10:00",
+      "label": "Recreation",
+      "pattern": 0,
+      "modeId": "nouveau-profil"
+    },
+    {
+      "enabled": true,
+      "section": 1,
+      "days": 127,
+      "time": "10:20",
+      "label": "Debut quatrieme heure",
+      "pattern": 1,
+      "modeId": "nouveau-profil"
+    },
+    {
+      "enabled": true,
+      "section": 1,
+      "days": 127,
+      "time": "11:10",
+      "label": "Debut cinqieme heure",
+      "pattern": 1,
+      "modeId": "nouveau-profil"
+    },
+    {
+      "enabled": true,
+      "section": 1,
+      "days": 127,
+      "time": "12:00",
+      "label": "Debut sixieme heure",
+      "pattern": 1,
+      "modeId": "nouveau-profil"
+    },
+    {
+      "enabled": true,
+      "section": 1,
+      "days": 127,
+      "time": "12:50",
+      "label": "pause",
+      "pattern": 0,
+      "modeId": "nouveau-profil"
+    },
+    {
+      "enabled": true,
+      "section": 1,
+      "days": 127,
+      "time": "13:10",
+      "label": "Debut septieme heure",
+      "pattern": 1,
+      "modeId": "nouveau-profil"
+    },
+    {
+      "enabled": true,
+      "section": 1,
+      "days": 127,
+      "time": "14:00",
+      "label": "Debut huitieme heure",
+      "pattern": 1,
+      "modeId": "nouveau-profil"
+    },
+    {
+      "enabled": true,
+      "section": 1,
+      "days": 127,
+      "time": "14:50",
+      "label": "Fin des cours",
+      "pattern": 0,
+      "modeId": "nouveau-profil"
+    },
+    {
+      "enabled": true,
+      "section": 1,
+      "days": 127,
+      "time": "15:00",
+      "label": "Sortie",
+      "pattern": 2,
+      "modeId": "nouveau-profil"
+    }
+  ],
+  "exceptions": [],
+  "scheduleModes": [
+    {
+      "section": 2,
+      "id": "nouveau-profil",
+      "name": "Normal"
+    },
+    {
+      "section": 1,
+      "id": "nouveau-profil",
+      "name": "Normal"
+    },
+    {
+      "section": 0,
+      "id": "nouveau-profil",
+      "name": "Normal"
+    },
+    {
+      "section": 2,
+      "id": "normal",
+      "name": "Normal"
+    },
+    {
+      "section": 0,
+      "id": "normal",
+      "name": "Normal"
+    },
+    {
+      "section": 1,
+      "id": "normal",
+      "name": "Normal"
+    }
+  ],
+  "dayModes": [
+    {
+      "section": 0,
+      "weekday": 0,
+      "modeId": ""
+    },
+    {
+      "section": 0,
+      "weekday": 1,
+      "modeId": ""
+    },
+    {
+      "section": 0,
+      "weekday": 2,
+      "modeId": ""
+    },
+    {
+      "section": 0,
+      "weekday": 3,
+      "modeId": ""
+    },
+    {
+      "section": 0,
+      "weekday": 4,
+      "modeId": ""
+    },
+    {
+      "section": 0,
+      "weekday": 5,
+      "modeId": ""
+    },
+    {
+      "section": 0,
+      "weekday": 6,
+      "modeId": ""
+    },
+    {
+      "section": 1,
+      "weekday": 0,
+      "modeId": ""
+    },
+    {
+      "section": 1,
+      "weekday": 1,
+      "modeId": ""
+    },
+    {
+      "section": 1,
+      "weekday": 2,
+      "modeId": ""
+    },
+    {
+      "section": 1,
+      "weekday": 3,
+      "modeId": ""
+    },
+    {
+      "section": 1,
+      "weekday": 4,
+      "modeId": ""
+    },
+    {
+      "section": 1,
+      "weekday": 5,
+      "modeId": ""
+    },
+    {
+      "section": 1,
+      "weekday": 6,
+      "modeId": ""
+    },
+    {
+      "section": 2,
+      "weekday": 0,
+      "modeId": ""
+    },
+    {
+      "section": 2,
+      "weekday": 1,
+      "modeId": ""
+    },
+    {
+      "section": 2,
+      "weekday": 2,
+      "modeId": ""
+    },
+    {
+      "section": 2,
+      "weekday": 3,
+      "modeId": ""
+    },
+    {
+      "section": 2,
+      "weekday": 4,
+      "modeId": ""
+    },
+    {
+      "section": 2,
+      "weekday": 5,
+      "modeId": ""
+    },
+    {
+      "section": 2,
+      "weekday": 6,
+      "modeId": ""
+    }
+  ]
+}

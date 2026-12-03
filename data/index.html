@@ -54,40 +54,22 @@
 
   <main id="app" hidden>
     <nav class="tabs" aria-label="Navigation">
-      <button class="tab active" data-view="planning">Planning</button>
-      <button class="tab" data-view="profiles">Profils</button>
+      <button class="tab active" data-view="scheduleModes">Modes horaires</button>
       <button class="tab" data-view="modes">Modes</button>
       <button class="tab" data-view="etat">État</button>
       <button class="tab" data-view="journal">Journal</button>
     </nav>
 
-    <section id="planning" class="view active">
+    <section id="scheduleModes" class="view active">
       <div class="toolbar">
         <div>
-          <p class="section-name">Horaires</p>
-          <h2>Planning des sonneries</h2>
+          <p class="section-name">Personnalisation par institution</p>
+          <h2>Modes horaires</h2>
         </div>
+        <button id="saveScheduleModes" class="primary" type="button">Enregistrer les modes</button>
       </div>
-      <div id="events" class="event-list"></div>
-      <div class="actions">
-        <button id="savePlanning" class="primary">Enregistrer</button>
-        <button id="exportPlanning" class="secondary">Exporter JSON</button>
-        <label class="secondary upload">Importer JSON
-          <input id="importPlanning" type="file" accept="application/json" hidden>
-        </label>
-      </div>
-    </section>
-
-    <section id="profiles" class="view">
-      <div class="toolbar">
-        <div>
-          <p class="section-name">Horaires par institution</p>
-          <h2>Profils hebdomadaires</h2>
-        </div>
-        <button id="saveProfiles" class="primary" type="button">Enregistrer les profils</button>
-      </div>
-      <p class="form-help">Les sonneries appartiennent à un profil de leur institution. Chaque profil peut être affecté aux jours souhaités.</p>
-      <div id="profileGroups" class="profile-groups"></div>
+      <p class="form-help">Créez et personnalisez ici les modes horaires. Dans l’onglet Modes, vous pourrez ensuite choisir le mode à activer pour chaque institution.</p>
+      <div id="scheduleModeGroups" class="schedule-mode-groups"></div>
     </section>
 
     <section id="modes" class="view">
@@ -110,13 +92,13 @@
         <label>Mode
           <select id="modeValue">
             <option value="normal">Normal</option>
-            <option value="special">Journée spéciale</option>
+            <option value="custom">Mode personnalisé</option>
             <option value="silence">Silence</option>
             <option value="manuel">Manuel</option>
           </select>
         </label>
-        <label id="modeProfileField">Profil actif
-          <select id="modeProfile"></select>
+        <label id="customModeField">Mode horaire personnalisé
+          <select id="customModeId"></select>
         </label>
         <label>Durée
           <select id="modeDuration">

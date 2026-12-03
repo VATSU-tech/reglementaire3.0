@@ -1,11 +1,13 @@
 const $ = (selector) => document.querySelector(selector);
-let token = sessionStorage.getItem("authToken") || "";
 const sectionNames = ["Maternelle", "Primaire", "Secondaire"];
-const weekdayNames = ["Lundi", "Mardi", "Mercredi", "Jeudi", "Vendredi", "Samedi", "Dimanche"];
+const weekdayNames = ["Lun", "Mar", "Mer", "Jeu", "Ven", "Sam", "Dim"];
+const weekdayNamesLong = ["Lundi", "Mardi", "Mercredi", "Jeudi", "Vendredi", "Samedi", "Dimanche"];
 
+let token = sessionStorage.getItem("authToken") || "";
 let planning = { events: [], exceptions: [] };
-let profileData = { profiles: [], dayProfiles: [] };
+let scheduleData = { scheduleModes: [], dayModes: [] };
 let activeModes = [];
+const editingModeId = ["", "", ""];
 
 function setAuthenticated(visible) {
   $("#auth").hidden = visible;
@@ -68,6 +70,283 @@ async function postJson(path, payload) {
   return data;
 }
 
+function escapeHtml(value) {
+  return String(value).replace(/[&<>"']/g, (character) => ({
+    "&": "&amp;", "<": "&lt;", ">": "&gt;", "\"": "&quot;", "'": "&#39;"
+  })[character]);
+}
+
+function modesForSection(section) {
+  return scheduleData.scheduleModes.filter((mode) => mode.section === section);
+}
+
+function currentEditingMode(section) {
+  let mode = modesForSection(section).find((item) =>
+    item.id === editingModeId[section]);
+  if (!mode) {
+    mode = modesForSection(section)[0];
+    editingModeId[section] = mode?.id || "";
+  }
+  return mode;
+}
+
+function modeOptions(section, selectedId) {
+  return modesForSection(section).map((mode) =>
+    `<option value="${escapeHtml(mode.id)}" ${mode.id === selectedId ? "selected" : ""}>${escapeHtml(mode.name)}</option>`
+  ).join("");
+}
+
+function eventRow(event, index, modeId) {
+  const days = Number(event.days || 127);
+  return `<article class="event-row" data-event-index="${index}" data-mode-id="${escapeHtml(modeId)}">
+    <label class="event-enabled"><input data-field="enabled" type="checkbox" ${event.enabled ? "checked" : ""}> Actif</label>
+    <label>Heure<input data-field="time" type="time" value="${escapeHtml(event.time || "08:00")}" required></label>
+    <label class="event-label">Nom de la sonnerie
+      <input data-field="label" type="text" maxlength="24" value="${escapeHtml(event.label || "")}" placeholder="Ex. Récréation">
+    </label>
+    <label>Motif<select data-field="pattern">
+      <option value="0" ${Number(event.pattern) === 0 ? "selected" : ""}>Longue</option>
+      <option value="1" ${Number(event.pattern) === 1 ? "selected" : ""}>Courte</option>
+      <option value="2" ${Number(event.pattern) === 2 ? "selected" : ""}>Double</option>
+    </select></label>
+    <label>Mode horaire<select data-field="modeId">
+      ${modeOptions(Number(event.section), event.modeId)}
+    </select></label>
+    <button class="remove" data-action="remove-event" type="button">Supprimer</button>
+    <fieldset class="event-days"><legend>Jours</legend>${weekdayNames.map((day, weekday) =>
+      `<label title="${weekdayNamesLong[weekday]}"><input data-field="day" type="checkbox" value="${weekday}" ${days & (1 << weekday) ? "checked" : ""}>${day}</label>`
+    ).join("")}</fieldset>
+  </article>`;
+}
+
+function renderModeEditor(section) {
+  const modes = modesForSection(section);
+  const selectedMode = currentEditingMode(section);
+  if (!selectedMode) {
+    return `<p class="empty-state">Aucun mode horaire. Créez-en un pour définir ses sonneries.</p>`;
+  }
+  const events = planning.events
+    .map((event, index) => ({ event, index }))
+    .filter(({ event }) =>
+      Number(event.section) === section && event.modeId === selectedMode.id)
+    .sort((left, right) => left.event.time.localeCompare(right.event.time));
+  const assignments = weekdayNamesLong.map((day, weekday) => {
+    const assigned = scheduleData.dayModes.find((item) =>
+      item.section === section && item.weekday === weekday);
+    return `<label>${day}<select data-action="assign-day" data-section="${section}" data-weekday="${weekday}">
+      ${modeOptions(section, assigned?.modeId || modes[0].id)}
+    </select></label>`;
+  }).join("");
+  return `<div class="mode-customizer">
+    <div class="mode-select-row">
+      <label>Mode à personnaliser
+        <select data-action="select-mode" data-section="${section}">
+          ${modeOptions(section, selectedMode.id)}
+        </select>
+      </label>
+      <button class="secondary" data-action="duplicate-mode" data-section="${section}" type="button">Dupliquer</button>
+      <button class="remove" data-action="delete-mode" data-section="${section}" type="button">Supprimer</button>
+    </div>
+    <label>Nom du mode
+      <input data-action="rename-mode" data-section="${section}" data-mode-id="${escapeHtml(selectedMode.id)}"
+             maxlength="24" value="${escapeHtml(selectedMode.name)}">
+    </label>
+    <div class="week-editor"><h4>Utiliser ce mode par défaut selon le jour</h4>
+      <div class="weekday-assignments">${assignments}</div>
+    </div>
+    <div class="mode-events">
+      <h4>Sonneries de « ${escapeHtml(selectedMode.name)} » <span class="event-count">${events.length}</span></h4>
+      <div class="event-list">${events.length
+        ? events.map(({ event, index }) => eventRow(event, index, selectedMode.id)).join("")
+        : `<p class="empty-state">Aucune sonnerie définie dans ce mode.</p>`}
+      </div>
+      <button class="secondary" data-action="add-event" data-section="${section}" type="button">Ajouter une sonnerie à ce mode</button>
+    </div>
+  </div>`;
+}
+
+function renderModesEditor() {
+  const container = $("#scheduleModeGroups");
+  container.replaceChildren();
+  sectionNames.forEach((sectionName, section) => {
+    const group = document.createElement("details");
+    group.className = "schedule-mode-section";
+    group.open = section === 0;
+    group.innerHTML = `<summary>${sectionName}
+        <span class="event-count">${modesForSection(section).length} mode(s)</span>
+      </summary>
+      <div class="mode-editor-content">${renderModeEditor(section)}</div>
+      <button class="secondary add-schedule-mode" data-action="add-mode" data-section="${section}" type="button">
+        Créer un mode pour ${sectionName}
+      </button>`;
+    container.append(group);
+  });
+}
+
+function makeModeId(section, name) {
+  const base = name.normalize("NFD").replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "")
+    .slice(0, 19) || "mode";
+  let candidate = base;
+  let suffix = 2;
+  while (scheduleData.scheduleModes.some((mode) =>
+    mode.section === section && mode.id === candidate)) {
+    const ending = `-${suffix++}`;
+    candidate = `${base.slice(0, 19 - ending.length)}${ending}`;
+  }
+  return candidate;
+}
+
+function addMode(section) {
+  if (scheduleData.scheduleModes.length >= 24) {
+    toast("La limite de 24 modes est atteinte.");
+    return;
+  }
+  const name = "Nouveau mode";
+  const mode = { section, id: makeModeId(section, name), name };
+  scheduleData.scheduleModes.push(mode);
+  editingModeId[section] = mode.id;
+  renderModesEditor();
+}
+
+function duplicateMode(section) {
+  const source = currentEditingMode(section);
+  if (!source) return;
+  if (scheduleData.scheduleModes.length >= 24) {
+    toast("La limite de 24 modes est atteinte.");
+    return;
+  }
+  const name = `${source.name} copie`.slice(0, 24);
+  const copy = { section, id: makeModeId(section, name), name };
+  const sourceEvents = planning.events.filter((event) =>
+    Number(event.section) === section && event.modeId === source.id);
+  if (planning.events.length + sourceEvents.length > 48) {
+    toast("La limite de 48 sonneries serait dépassée.");
+    return;
+  }
+  scheduleData.scheduleModes.push(copy);
+  sourceEvents.forEach((event) => planning.events.push({ ...event, modeId: copy.id }));
+  editingModeId[section] = copy.id;
+  renderModesEditor();
+  toast("Mode dupliqué. Enregistrez pour conserver les changements.");
+}
+
+function deleteMode(section) {
+  const mode = currentEditingMode(section);
+  if (!mode) return;
+  if (modesForSection(section).length <= 1) {
+    toast("Chaque institution doit conserver au moins un mode.");
+    return;
+  }
+  const usedByEvent = planning.events.some((event) =>
+    Number(event.section) === section && event.modeId === mode.id);
+  const assignedToDay = scheduleData.dayModes.some((item) =>
+    item.section === section && item.modeId === mode.id);
+  const selectedAsActive = activeModes.some((item, index) =>
+    index === section && item.mode === "custom" && item.modeId === mode.id);
+  if (usedByEvent || assignedToDay || selectedAsActive) {
+    toast("Ce mode est encore utilisé. Réaffectez ses sonneries, ses jours et son mode actif avant suppression.");
+    return;
+  }
+  scheduleData.scheduleModes = scheduleData.scheduleModes.filter((item) => item !== mode);
+  editingModeId[section] = modesForSection(section)[0]?.id || "";
+  renderModesEditor();
+}
+
+function addEvent(section) {
+  const mode = currentEditingMode(section);
+  if (!mode) return;
+  if (planning.events.length >= 48) {
+    toast("La limite de 48 sonneries est atteinte.");
+    return;
+  }
+  planning.events.push({
+    enabled: true, section, days: 127, time: "08:00", label: "",
+    modeId: mode.id, pattern: 1
+  });
+  renderModesEditor();
+}
+
+function updateModeChoices() {
+  const scope = Number($("#modeScope").value);
+  const sections = sectionNames.map((_, index) => index)
+    .filter((index) => (scope & (1 << index)) !== 0);
+  const select = $("#customModeId");
+  const previous = select.value;
+  select.replaceChildren();
+  if (sections.length === 0) return;
+  const firstSection = sections[0];
+  const commonModes = modesForSection(firstSection).filter((mode) =>
+    sections.every((section) =>
+      modesForSection(section).some((candidate) => candidate.id === mode.id)));
+  commonModes.forEach((mode) => {
+    const option = document.createElement("option");
+    option.value = mode.id;
+    option.textContent = mode.name;
+    select.append(option);
+  });
+  const firstActive = activeModes[firstSection];
+  if (commonModes.some((mode) => mode.id === previous)) {
+    select.value = previous;
+  } else if (firstActive?.mode === "custom" &&
+             commonModes.some((mode) => mode.id === firstActive.modeId)) {
+    select.value = firstActive.modeId;
+  }
+  if (sections.length === 1 && firstActive) {
+    $("#modeValue").value = firstActive.mode;
+  }
+  $("#customModeField").hidden = $("#modeValue").value !== "custom";
+}
+
+async function loadPlanning() {
+  const [schedule, modes, active] = await Promise.all([
+    api("/api/planning"),
+    api("/api/modes-horaires"),
+    api("/api/mode")
+  ]);
+  planning = schedule;
+  scheduleData = modes;
+  activeModes = active.modes || [];
+  renderModesEditor();
+  updateModeChoices();
+}
+
+async function saveSchedule(path, successMessage) {
+  for (const mode of scheduleData.scheduleModes) {
+    mode.name = mode.name.trim();
+    if (!mode.name || Array.from(mode.name).length > 24 ||
+        !mode.id || mode.id.length > 19) {
+      toast("Chaque mode doit avoir un nom valide de 1 à 24 caractères.");
+      return;
+    }
+  }
+  for (const event of planning.events) {
+    if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(event.time)) {
+      toast("Vérifiez l’heure de chaque sonnerie.");
+      return;
+    }
+    if (Array.from((event.label || "").trim()).length > 24) {
+      toast("Un nom de sonnerie dépasse 24 caractères.");
+      return;
+    }
+    event.label = (event.label || "").trim() || `Sonnerie ${event.time}`;
+  }
+  try {
+    await api(path, {
+      method: "POST",
+      body: JSON.stringify({
+        ...planning,
+        scheduleModes: scheduleData.scheduleModes,
+        dayModes: scheduleData.dayModes
+      })
+    });
+    await loadPlanning();
+    toast(successMessage);
+  } catch (error) {
+    toast(error.message);
+  }
+}
+
 async function enterApplication() {
   setAuthenticated(true);
   try {
@@ -93,288 +372,32 @@ async function checkAuthentication() {
     const state = await api("/api/auth/state");
     showLogin(state.forcedChange
       ? "Première connexion : entrez le mot de passe provisoire admin, puis choisissez-en un nouveau."
-      : "Connectez-vous pour modifier le planning, les modes ou lancer un test.");
+      : "Connectez-vous pour gérer les modes horaires et les sonneries.");
   } catch (error) {
     showLogin(`Impossible de vérifier l'accès : ${error.message}`);
   }
 }
 
-function validateTime(value) {
-  return /^([01]\d|2[0-3]):[0-5]\d$/.test(value);
-}
-
-function escapeHtml(value) {
-  return String(value).replace(/[&<>"']/g, (character) => ({
-    "&": "&amp;", "<": "&lt;", ">": "&gt;", "\"": "&quot;", "'": "&#39;"
-  })[character]);
-}
-
-function renderEvents() {
-  const list = $("#events");
-  list.replaceChildren();
-  sectionNames.forEach((sectionName, sectionIndex) => {
-    const sectionEvents = planning.events
-      .map((event, index) => ({ event, index }))
-      .filter(({ event }) => Number(event.section) === sectionIndex)
-      .sort((left, right) => left.event.time.localeCompare(right.event.time));
-
-    const group = document.createElement("details");
-    group.className = "institution-group";
-    group.open = true;
-    const heading = document.createElement("summary");
-    heading.innerHTML = `<span class="institution-title">${sectionName}</span>
-      <span class="event-count">${sectionEvents.length} sonnerie${sectionEvents.length === 1 ? "" : "s"}</span>`;
-    group.append(heading);
-
-    const groupList = document.createElement("div");
-    groupList.className = "institution-events";
-    sectionEvents.forEach(({ event, index }) => {
-    const row = document.createElement("div");
-    row.className = "event-row";
-    row.innerHTML = `
-      <label>Actif<input type="checkbox" ${event.enabled ? "checked" : ""}></label>
-      <label>Section<select>${sectionNames.map((name, section) =>
-        `<option value="${section}" ${Number(event.section) === section ? "selected" : ""}>${name}</option>`).join("")}</select></label>
-      <label>Heure<input type="time" value="${escapeHtml(event.time || "08:00")}"></label>
-      <label>Libellé<input type="text" maxlength="24" value="${escapeHtml(event.label || "")}" placeholder="Sonnerie ${escapeHtml(event.time || "08:00")}"></label>
-      <label>Motif<select>
-        <option value="0" ${Number(event.pattern) === 0 ? "selected" : ""}>Long</option>
-        <option value="1" ${Number(event.pattern) === 1 ? "selected" : ""}>Court</option>
-        <option value="2" ${Number(event.pattern) === 2 ? "selected" : ""}>Double</option>
-      </select></label>
-      <label>Profil<select>${profileOptions(sectionIndex, event.profile)}</select></label>
-      <button class="remove" type="button" aria-label="Supprimer">×</button>`;
-    const controls = row.querySelectorAll("input, select");
-    controls.forEach((control) => control.addEventListener("change", () => {
-      const eventData = planning.events[index];
-      const sectionChanged =
-        Number(row.querySelectorAll("select")[0].value) !==
-        Number(eventData.section);
-      const timeChanged =
-        row.querySelector("input[type=time]").value !== eventData.time;
-      eventData.enabled = row.querySelector("input[type=checkbox]").checked;
-      eventData.section = Number(row.querySelectorAll("select")[0].value);
-      eventData.time = row.querySelector("input[type=time]").value;
-      eventData.label = row.querySelector("input[type=text]").value.trim();
-      eventData.pattern = Number(row.querySelectorAll("select")[1].value);
-      eventData.days = eventData.days || 127;
-      if (sectionChanged) {
-        eventData.profile = profileData.profiles.find((profile) =>
-          profile.section === eventData.section)?.id || "normal";
-      } else {
-        eventData.profile = row.querySelectorAll("select")[2].value || "normal";
-      }
-      if (sectionChanged || timeChanged ||
-          control === row.querySelectorAll("select")[2]) renderEvents();
-    }));
-    row.querySelector(".remove").addEventListener("click", () => {
-      planning.events.splice(index, 1);
-      renderEvents();
-    });
-    groupList.append(row);
-    });
-
-    const addButton = document.createElement("button");
-    addButton.className = "secondary add-institution-event";
-    addButton.type = "button";
-    addButton.textContent = `Ajouter une sonnerie — ${sectionName}`;
-    addButton.addEventListener("click", () => {
-      planning.events.push({
-        enabled: true,
-        section: sectionIndex,
-        days: 127,
-        time: "08:00",
-        label: "",
-        profile: "normal",
-        pattern: 1
-      });
-      renderEvents();
-    });
-
-    group.append(groupList, addButton);
-    list.append(group);
-  });
-}
-
-function profileOptions(section, selectedId) {
-  const profiles = profileData.profiles.filter((profile) => profile.section === section);
-  return profiles.map((profile) =>
-    `<option value="${escapeHtml(profile.id)}" ${profile.id === selectedId ? "selected" : ""}>${escapeHtml(profile.name)}</option>`
-  ).join("");
-}
-
-function renderProfiles() {
-  const groups = $("#profileGroups");
-  groups.replaceChildren();
-  sectionNames.forEach((sectionName, section) => {
-    const details = document.createElement("details");
-    details.className = "profile-section";
-    details.open = true;
-    const heading = document.createElement("summary");
-    heading.textContent = sectionName;
-    details.append(heading);
-
-    const institutionProfiles = profileData.profiles.filter((profile) => profile.section === section);
-    institutionProfiles.forEach((profile) => {
-      const row = document.createElement("div");
-      row.className = "profile-row";
-      row.innerHTML = `
-        <label>Nom du profil
-          <input class="profile-name" type="text" maxlength="24" value="${escapeHtml(profile.name)}">
-        </label>
-        <code>${escapeHtml(profile.id)}</code>
-        <button class="secondary duplicate-profile" type="button">Dupliquer</button>
-        <button class="remove delete-profile" type="button">Supprimer</button>`;
-      row.querySelector(".profile-name").addEventListener("input", (event) => {
-        profile.name = event.target.value;
-      });
-      row.querySelector(".duplicate-profile").addEventListener("click", () => {
-        duplicateProfile(profile);
-      });
-      row.querySelector(".delete-profile").addEventListener("click", () => {
-        deleteProfile(profile);
-      });
-      details.append(row);
-    });
-
-    const assignments = document.createElement("div");
-    assignments.className = "weekday-assignments";
-    weekdayNames.forEach((day, weekday) => {
-      const assignment = profileData.dayProfiles.find((item) =>
-        item.section === section && item.weekday === weekday);
-      const row = document.createElement("label");
-      row.innerHTML = `<span>${day}</span><select>${profileOptions(section, assignment?.profile || "")}</select>`;
-      row.querySelector("select").addEventListener("change", (event) => {
-        setDayProfile(section, weekday, event.target.value);
-        renderProfiles();
-      });
-      assignments.append(row);
-    });
-    details.append(assignments);
-
-    const addButton = document.createElement("button");
-    addButton.className = "secondary add-profile";
-    addButton.type = "button";
-    addButton.textContent = `Créer un profil — ${sectionName}`;
-    addButton.addEventListener("click", () => addProfile(section));
-    details.append(addButton);
-    groups.append(details);
-  });
-}
-
-function setDayProfile(section, weekday, profileId) {
-  const current = profileData.dayProfiles.find((item) =>
-    item.section === section && item.weekday === weekday);
-  if (current) current.profile = profileId;
-  else profileData.dayProfiles.push({ section, weekday, profile: profileId });
-}
-
-function profileIdFromName(name) {
-  return name.normalize("NFD").replace(/[\u0300-\u036f]/g, "")
-    .toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "")
-    .slice(0, 19) || "profil";
-}
-
-function uniqueProfileId(section, name) {
-  const base = profileIdFromName(name);
-  let candidate = base;
-  let suffix = 2;
-  while (profileData.profiles.some((profile) =>
-    profile.section === section && profile.id === candidate)) {
-    const ending = `-${suffix++}`;
-    candidate = `${base.slice(0, 19 - ending.length)}${ending}`;
-  }
-  return candidate;
-}
-
-function addProfile(section) {
-  const name = "Nouveau profil";
-  profileData.profiles.push({
-    section,
-    id: uniqueProfileId(section, name),
-    name
-  });
-  renderProfiles();
-  renderEvents();
-}
-
-function duplicateProfile(source) {
-  const name = `${source.name} copie`.slice(0, 24);
-  const id = uniqueProfileId(source.section, name);
-  const sourceEvents = planning.events.filter((event) =>
-    event.section === source.section && event.profile === source.id);
-  if (planning.events.length + sourceEvents.length > 48) {
-    return toast("La limite de 48 sonneries serait dépassée.");
-  }
-  profileData.profiles.push({ section: source.section, id, name });
-  sourceEvents.forEach((event) => {
-    planning.events.push({ ...event, profile: id });
-  });
-  renderProfiles();
-  renderEvents();
-  toast("Profil dupliqué. Enregistrez pour appliquer les changements.");
-}
-
-function deleteProfile(profile) {
-  const referencedByEvent = planning.events.some((event) =>
-    event.section === profile.section && event.profile === profile.id);
-  const assignedToDay = profileData.dayProfiles.some((item) =>
-    item.section === profile.section && item.profile === profile.id);
-  const selectedAsMode = activeModes.some((mode, section) =>
-    section === profile.section && mode.mode === "special" && mode.profile === profile.id);
-  if (referencedByEvent || assignedToDay || selectedAsMode) {
-    return toast("Ce profil est utilisé. Réaffectez ses sonneries, ses jours et son mode actif avant suppression.");
-  }
-  profileData.profiles = profileData.profiles.filter((item) => item !== profile);
-  renderProfiles();
-  renderEvents();
-}
-
-function updateModeProfiles() {
-  const scope = Number($("#modeScope").value);
-  const selectedSections = sectionNames
-    .map((_, section) => section)
-    .filter((section) => (scope & (1 << section)) !== 0);
-  const available = profileData.profiles.filter((profile) =>
-    selectedSections.every((section) =>
-      profileData.profiles.some((candidate) =>
-        candidate.section === section && candidate.id === profile.id)));
-  const select = $("#modeProfile");
-  const previous = select.value;
-  select.replaceChildren();
-  available.forEach((profile) => {
-    const option = document.createElement("option");
-    option.value = profile.id;
-    option.textContent = profile.name;
-    select.append(option);
-  });
-  if (available.some((profile) => profile.id === previous)) select.value = previous;
-}
-
-async function loadPlanning() {
-  const [schedule, profiles, modes] = await Promise.all([
-    api("/api/planning"),
-    api("/api/profils"),
+async function loadStatus() {
+  const [data, active] = await Promise.all([
+    api("/api/etat"),
     api("/api/mode")
   ]);
-  planning = schedule;
-  profileData = profiles;
-  activeModes = modes.modes || [];
-  renderProfiles();
-  renderEvents();
-  updateModeProfiles();
-  $("#modeProfileField").hidden = $("#modeValue").value !== "special";
-}
-
-async function loadStatus() {
-  const data = await api("/api/etat");
+  activeModes = active.modes || [];
   $("#rtcStatus").textContent = data.rtc ? "RTC connecté" : "RTC absent";
-  const names = ["Maternelle", "Primaire", "Secondaire"];
   $("#stateGrid").innerHTML = `
-    <div><dt>Adresse IP</dt><dd>${data.ip}</dd></div>
+    <div><dt>Adresse IP</dt><dd>${escapeHtml(data.ip)}</dd></div>
     <div><dt>Connexion</dt><dd>${data.connected ? "Connecté" : "Point d'accès"}</dd></div>
     <div><dt>RTC</dt><dd>${data.rtc ? "Disponible" : "Absent"}</dd></div>
-    ${data.modes.map((mode, index) => `<div><dt>${names[index]}</dt><dd>${mode}</dd></div>`).join("")}`;
+    ${data.modes.map((mode, index) => {
+      const current = activeModes[index] || {};
+      const custom = scheduleData.scheduleModes.find((item) =>
+        item.section === index && item.id === current.modeId);
+      const label = current.mode === "custom" ? custom?.name || "Mode personnalisé"
+        : current.mode === "silence" ? "Silence"
+          : current.mode === "manuel" ? "Manuel" : "Normal";
+      return `<div><dt>${sectionNames[index]}</dt><dd>${escapeHtml(label)}</dd></div>`;
+    }).join("")}`;
   await loadRtc();
 }
 
@@ -387,8 +410,7 @@ async function loadRtc() {
     $("#rtcLastSet").textContent = "Vérifiez le module DS3231 et son câblage.";
     return;
   }
-  $("#rtcDateTime").textContent =
-    `Heure RTC : ${rtc.localDateTime.replace("T", " ")}`;
+  $("#rtcDateTime").textContent = `Heure RTC : ${rtc.localDateTime.replace("T", " ")}`;
   const browserLocalEpoch = Math.floor(Date.now() / 1000) -
     new Date().getTimezoneOffset() * 60;
   const difference = Math.round(rtc.rtcEpoch - browserLocalEpoch);
@@ -399,7 +421,8 @@ async function loadRtc() {
     : magnitude >= 60
       ? `${Math.floor(magnitude / 60)} min ${magnitude % 60} s`
       : `${magnitude} s`;
-  $("#rtcDifference").textContent = `Écart navigateur : le RTC ${direction}${magnitude ? ` de ${amount}` : ""}.`;
+  $("#rtcDifference").textContent =
+    `Écart navigateur : le RTC ${direction}${magnitude ? ` de ${amount}` : ""}.`;
   const sources = {
     "web-synchronisation": "synchronisation navigateur",
     "web-manuel": "réglage manuel"
@@ -421,8 +444,151 @@ document.querySelectorAll(".tab").forEach((tab) => tab.addEventListener("click",
   document.getElementById(tab.dataset.view).classList.add("active");
   if (tab.dataset.view === "etat") loadStatus().catch((error) => toast(error.message));
   if (tab.dataset.view === "journal") loadJournal().catch((error) => toast(error.message));
-  if (tab.dataset.view === "profiles") renderProfiles();
+  if (tab.dataset.view === "scheduleModes") renderModesEditor();
 }));
+
+$("#scheduleModeGroups").addEventListener("input", (event) => {
+  if (event.target.dataset.action !== "rename-mode") return;
+  const section = Number(event.target.dataset.section);
+  const mode = scheduleData.scheduleModes.find((item) =>
+    item.section === section && item.id === event.target.dataset.modeId);
+  if (mode) mode.name = event.target.value;
+});
+
+$("#scheduleModeGroups").addEventListener("change", (event) => {
+  const action = event.target.dataset.action;
+  const section = Number(event.target.dataset.section);
+  if (action === "select-mode") {
+    editingModeId[section] = event.target.value;
+    renderModesEditor();
+    return;
+  }
+  if (action === "assign-day") {
+    const weekday = Number(event.target.dataset.weekday);
+    const assignment = scheduleData.dayModes.find((item) =>
+      item.section === section && item.weekday === weekday);
+    if (assignment) assignment.modeId = event.target.value;
+    else scheduleData.dayModes.push({
+      section, weekday, modeId: event.target.value
+    });
+    return;
+  }
+  const row = event.target.closest("[data-event-index]");
+  if (!row) return;
+  const bell = planning.events[Number(row.dataset.eventIndex)];
+  const field = event.target.dataset.field;
+  if (field === "enabled") bell.enabled = event.target.checked;
+  else if (field === "time") bell.time = event.target.value;
+  else if (field === "label") bell.label = event.target.value;
+  else if (field === "pattern") bell.pattern = Number(event.target.value);
+  else if (field === "modeId") {
+    bell.modeId = event.target.value;
+    renderModesEditor();
+  }
+  else if (field === "day") {
+    const day = Number(event.target.value);
+    bell.days = event.target.checked
+      ? Number(bell.days || 0) | (1 << day)
+      : Number(bell.days || 0) & ~(1 << day);
+  }
+});
+
+$("#scheduleModeGroups").addEventListener("click", (event) => {
+  const button = event.target.closest("[data-action]");
+  if (!button) return;
+  const section = Number(button.dataset.section);
+  if (button.dataset.action === "add-mode") addMode(section);
+  else if (button.dataset.action === "duplicate-mode") duplicateMode(section);
+  else if (button.dataset.action === "delete-mode") deleteMode(section);
+  else if (button.dataset.action === "add-event") addEvent(section);
+  else if (button.dataset.action === "remove-event") {
+    const row = button.closest("[data-event-index]");
+    planning.events.splice(Number(row.dataset.eventIndex), 1);
+    renderModesEditor();
+  }
+});
+
+$("#saveScheduleModes").addEventListener("click", () =>
+  saveSchedule("/api/modes-horaires", "Modes horaires enregistrés."));
+
+$("#modeForm").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const now = new Date();
+  let expiresAt = 0;
+  if ($("#modeDuration").value === "today") {
+    expiresAt = Math.floor(now.getTime() / 1000) + 86400;
+  }
+  try {
+    await api("/api/mode", {
+      method: "POST",
+      body: JSON.stringify({
+        scope: Number($("#modeScope").value),
+        mode: $("#modeValue").value,
+        modeId: $("#customModeId").value || "normal",
+        expiresAt
+      })
+    });
+    activeModes = (await api("/api/mode")).modes || [];
+    toast("Mode appliqué.");
+  } catch (error) {
+    toast(error.message);
+  }
+});
+$("#modeScope").addEventListener("change", updateModeChoices);
+$("#modeValue").addEventListener("change", () => {
+  $("#customModeField").hidden = $("#modeValue").value !== "custom";
+});
+$("#testBell").addEventListener("click", async () => {
+  try {
+    await api("/api/test", { method: "POST", body: "{}" });
+    toast("Test lancé en simulation.");
+  } catch (error) {
+    toast(error.message);
+  }
+});
+
+$("#syncRtc").addEventListener("click", async () => {
+  $("#rtcError").textContent = "";
+  const browserNow = new Date();
+  try {
+    await api("/api/rtc/synchroniser", {
+      method: "POST",
+      body: JSON.stringify({
+        utcEpoch: Math.floor(browserNow.getTime() / 1000),
+        timezoneOffsetMinutes: -browserNow.getTimezoneOffset()
+      })
+    });
+    await loadRtc();
+    toast("Horloge RTC synchronisée avec le navigateur.");
+  } catch (error) {
+    $("#rtcError").textContent = error.message;
+  }
+});
+
+$("#manualRtcForm").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  $("#rtcError").textContent = "";
+  const date = $("#rtcDate").value;
+  const rawTime = $("#rtcTime").value;
+  const time = rawTime.length === 5 ? `${rawTime}:00` : rawTime;
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(date) ||
+      !/^(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d$/.test(time)) {
+    $("#rtcError").textContent = "Saisissez une date et une heure valides.";
+    return;
+  }
+  try {
+    await api("/api/rtc/regler", {
+      method: "POST",
+      body: JSON.stringify({ date, time })
+    });
+    await loadRtc();
+    toast("Heure RTC réglée.");
+  } catch (error) {
+    $("#rtcError").textContent = error.message;
+  }
+});
+$("#refreshJournal").addEventListener("click", () =>
+  loadJournal().catch((error) => toast(error.message)));
 
 $("#loginForm").addEventListener("submit", async (event) => {
   event.preventDefault();
@@ -476,149 +642,5 @@ $("#logout").addEventListener("click", async () => {
   sessionStorage.removeItem("authToken");
   showLogin("Vous êtes déconnecté.");
 });
-
-$("#savePlanning").addEventListener("click", async () => {
-  for (const event of planning.events) {
-    if (!validateTime(event.time)) return toast("Une heure est invalide");
-    if (Array.from((event.label || "").trim()).length > 24) {
-      return toast("Un libellé dépasse 24 caractères");
-    }
-    event.label = (event.label || "").trim() || `Sonnerie ${event.time}`;
-  }
-  try {
-    await api("/api/planning", {
-      method: "POST",
-      body: JSON.stringify({
-        ...planning,
-        profiles: profileData.profiles,
-        dayProfiles: profileData.dayProfiles
-      })
-    });
-    toast("Planning enregistré");
-  } catch (error) { toast(error.message); }
-});
-
-$("#saveProfiles").addEventListener("click", async () => {
-  for (const profile of profileData.profiles) {
-    profile.name = profile.name.trim();
-    if (!profile.name || Array.from(profile.name).length > 24 ||
-        !profile.id || profile.id.length > 19) {
-      return toast("Chaque profil doit avoir un nom et un identifiant valides.");
-    }
-  }
-  try {
-    await api("/api/profils", {
-      method: "POST",
-      body: JSON.stringify({
-        ...planning,
-        profiles: profileData.profiles,
-        dayProfiles: profileData.dayProfiles
-      })
-    });
-    toast("Profils et planning enregistrés");
-  } catch (error) { toast(error.message); }
-});
-
-$("#exportPlanning").addEventListener("click", () => {
-  const blob = new Blob([JSON.stringify({
-    ...planning,
-    profiles: profileData.profiles,
-    dayProfiles: profileData.dayProfiles
-  }, null, 2)], { type: "application/json" });
-  const link = document.createElement("a");
-  link.href = URL.createObjectURL(blob);
-  link.download = "planning-sonnerie.json";
-  link.click();
-  URL.revokeObjectURL(link.href);
-});
-
-$("#importPlanning").addEventListener("change", async (event) => {
-  try {
-    planning = JSON.parse(await event.target.files[0].text());
-    if (!Array.isArray(planning.events)) throw new Error("Format invalide");
-    if (Array.isArray(planning.profiles)) {
-      profileData.profiles = planning.profiles;
-    }
-    if (Array.isArray(planning.dayProfiles)) {
-      profileData.dayProfiles = planning.dayProfiles;
-    }
-    renderEvents();
-    renderProfiles();
-    toast("JSON importé");
-  } catch (error) { toast(error.message); }
-});
-
-$("#modeForm").addEventListener("submit", async (event) => {
-  event.preventDefault();
-  const now = new Date();
-  let expiresAt = 0;
-  if ($("#modeDuration").value === "today") expiresAt = Math.floor(now.getTime() / 1000) + 86400;
-  try {
-    await api("/api/mode", {
-      method: "POST",
-      body: JSON.stringify({
-        scope: Number($("#modeScope").value),
-        mode: $("#modeValue").value,
-        profile: $("#modeProfile").value || "normal",
-        expiresAt
-      })
-    });
-    activeModes = (await api("/api/mode")).modes || [];
-    toast("Mode appliqué");
-  } catch (error) { toast(error.message); }
-});
-$("#modeScope").addEventListener("change", updateModeProfiles);
-$("#modeValue").addEventListener("change", () => {
-  $("#modeProfileField").hidden = $("#modeValue").value !== "special";
-});
-
-$("#syncRtc").addEventListener("click", async () => {
-  $("#rtcError").textContent = "";
-  const browserNow = new Date();
-  try {
-    await api("/api/rtc/synchroniser", {
-      method: "POST",
-      body: JSON.stringify({
-        utcEpoch: Math.floor(browserNow.getTime() / 1000),
-        timezoneOffsetMinutes: -browserNow.getTimezoneOffset()
-      })
-    });
-    await loadRtc();
-    toast("Horloge RTC synchronisée avec le navigateur.");
-  } catch (error) {
-    $("#rtcError").textContent = error.message;
-  }
-});
-
-$("#manualRtcForm").addEventListener("submit", async (event) => {
-  event.preventDefault();
-  $("#rtcError").textContent = "";
-  const date = $("#rtcDate").value;
-  const timeValue = $("#rtcTime").value;
-  const time = timeValue.length === 5 ? `${timeValue}:00` : timeValue;
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(date) ||
-      !/^(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d$/.test(time)) {
-    $("#rtcError").textContent = "Saisissez une date et une heure valides.";
-    return;
-  }
-  try {
-    await api("/api/rtc/regler", {
-      method: "POST",
-      body: JSON.stringify({ date, time })
-    });
-    await loadRtc();
-    toast("Heure RTC réglée.");
-  } catch (error) {
-    $("#rtcError").textContent = error.message;
-  }
-});
-
-$("#testBell").addEventListener("click", async () => {
-  try {
-    await api("/api/test", { method: "POST", body: "{}" });
-    toast("Test lancé en simulation");
-  } catch (error) { toast(error.message); }
-});
-$("#refreshJournal").addEventListener("click", () => loadJournal().catch((error) => toast(error.message)));
 
 checkAuthentication();

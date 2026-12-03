@@ -28,14 +28,11 @@ bool validDate(const char* value) {
     if (index == 4 || index == 7) continue;
     if (value[index] < '0' || value[index] > '9') return false;
   }
-  const uint8_t month = static_cast<uint8_t>((value[5] - '0') * 10 + value[6] - '0');
-  const uint8_t day = static_cast<uint8_t>((value[8] - '0') * 10 + value[9] - '0');
+  const uint8_t month =
+      static_cast<uint8_t>((value[5] - '0') * 10 + value[6] - '0');
+  const uint8_t day =
+      static_cast<uint8_t>((value[8] - '0') * 10 + value[9] - '0');
   return month >= 1 && month <= 12 && day >= 1 && day <= 31;
-}
-
-uint16_t minuteOfDay(const char* time) {
-  return static_cast<uint16_t>((time[0] - '0') * 600 + (time[1] - '0') * 60 +
-                               (time[3] - '0') * 10 + time[4] - '0');
 }
 
 size_t utf8CharacterCount(const char* text, size_t capacity) {
@@ -56,23 +53,23 @@ bool isBlank(const char* text) {
   return true;
 }
 
-bool validProfileId(const char* profileId) {
-  for (size_t index = 0; profileId[index] != '\0'; ++index) {
-    const char character = profileId[index];
+bool validModeId(const char* modeId) {
+  for (size_t index = 0; modeId[index] != '\0'; ++index) {
+    const char character = modeId[index];
     if (!((character >= 'a' && character <= 'z') ||
           (character >= '0' && character <= '9') || character == '-')) {
       return false;
     }
   }
-  return profileId[0] != '\0' && profileId[0] != '-' &&
-         profileId[strlen(profileId) - 1] != '-';
+  return modeId[0] != '\0' && modeId[0] != '-' &&
+         modeId[strlen(modeId) - 1] != '-';
 }
 
-bool profileIndex(const Schedule::Snapshot& snapshot, uint8_t section,
-                  const char* profileId, uint8_t& foundIndex) {
-  for (uint8_t index = 0; index < snapshot.profileCount; ++index) {
-    const Schedule::Profile& profile = snapshot.profiles[index];
-    if (profile.section == section && strcmp(profile.id, profileId) == 0) {
+bool modeIndex(const Schedule::Snapshot& snapshot, uint8_t section,
+               const char* modeId, uint8_t& foundIndex) {
+  for (uint8_t index = 0; index < snapshot.modeCount; ++index) {
+    const Schedule::ScheduleMode& mode = snapshot.scheduleModes[index];
+    if (mode.section == section && strcmp(mode.id, modeId) == 0) {
       foundIndex = index;
       return true;
     }
@@ -80,31 +77,31 @@ bool profileIndex(const Schedule::Snapshot& snapshot, uint8_t section,
   return false;
 }
 
-void addDefaultProfile(Schedule::Snapshot& snapshot, uint8_t section) {
-  if (snapshot.profileCount >= Schedule::maxProfiles) return;
-  Schedule::Profile& profile = snapshot.profiles[snapshot.profileCount++];
-  profile.section = section;
-  snprintf(profile.id, sizeof(profile.id), "normal");
-  snprintf(profile.name, sizeof(profile.name), "Normal");
+void addDefaultMode(Schedule::Snapshot& snapshot, uint8_t section) {
+  if (snapshot.modeCount >= Schedule::maxModes) return;
+  Schedule::ScheduleMode& mode = snapshot.scheduleModes[snapshot.modeCount++];
+  mode.section = section;
+  snprintf(mode.id, sizeof(mode.id), "normal");
+  snprintf(mode.name, sizeof(mode.name), "Normal");
 }
 
-void addProfileIfMissing(Schedule::Snapshot& snapshot, uint8_t section,
-                        const char* profileId) {
-  if (strnlen(profileId, Schedule::profileLength) == 0 ||
-      strnlen(profileId, Schedule::profileLength) >= Schedule::profileLength ||
-      Schedule::profileExists(snapshot, section, profileId) ||
-      snapshot.profileCount >= Schedule::maxProfiles) {
+void addModeIfMissing(Schedule::Snapshot& snapshot, uint8_t section,
+                      const char* modeId) {
+  if (strnlen(modeId, Schedule::modeIdLength) == 0 ||
+      strnlen(modeId, Schedule::modeIdLength) >= Schedule::modeIdLength ||
+      Schedule::scheduleModeExists(snapshot, section, modeId) ||
+      snapshot.modeCount >= Schedule::maxModes) {
     return;
   }
-  Schedule::Profile& profile = snapshot.profiles[snapshot.profileCount++];
-  profile.section = section;
-  snprintf(profile.id, sizeof(profile.id), "%s", profileId);
-  snprintf(profile.name, sizeof(profile.name), "%s", profileId);
+  Schedule::ScheduleMode& mode = snapshot.scheduleModes[snapshot.modeCount++];
+  mode.section = section;
+  snprintf(mode.id, sizeof(mode.id), "%s", modeId);
+  snprintf(mode.name, sizeof(mode.name), "%s", modeId);
 }
 
-bool hasProfileForSection(const Schedule::Snapshot& snapshot, uint8_t section) {
-  for (uint8_t index = 0; index < snapshot.profileCount; ++index) {
-    if (snapshot.profiles[index].section == section) return true;
+bool hasModeForSection(const Schedule::Snapshot& snapshot, uint8_t section) {
+  for (uint8_t index = 0; index < snapshot.modeCount; ++index) {
+    if (snapshot.scheduleModes[index].section == section) return true;
   }
   return false;
 }
@@ -145,81 +142,80 @@ void getModes(SectionMode output[sectionCount]) {
 bool replaceSchedule(Snapshot& candidate, Validation& result) {
   if (candidate.eventCount > maxEvents ||
       candidate.exceptionCount > maxExceptions ||
-      candidate.profileCount > maxProfiles) {
+      candidate.modeCount > maxModes) {
     result = Validation::TooManyItems;
     return false;
   }
 
-  const bool legacyProfiles = candidate.profileCount == 0;
+  const bool legacyModes = candidate.modeCount == 0;
   for (uint8_t section = 0; section < sectionCount; ++section) {
-    if (!hasProfileForSection(candidate, section)) addDefaultProfile(candidate, section);
+    if (!hasModeForSection(candidate, section)) addDefaultMode(candidate, section);
   }
-  if (legacyProfiles) {
+  if (legacyModes) {
     for (uint8_t index = 0; index < candidate.eventCount; ++index) {
-      addProfileIfMissing(candidate, candidate.events[index].section,
-                          candidate.events[index].profile);
+      addModeIfMissing(candidate, candidate.events[index].section,
+                       candidate.events[index].modeId);
     }
     for (uint8_t section = 0; section < sectionCount; ++section) {
-      if (candidate.modes[section].mode == Mode::Special) {
-        addProfileIfMissing(candidate, section,
-                            candidate.modes[section].profile);
+      if (candidate.modes[section].mode == Mode::Custom) {
+        addModeIfMissing(candidate, section, candidate.modes[section].modeId);
       }
     }
   }
-  if (candidate.profileCount > maxProfiles) {
+  if (candidate.modeCount > maxModes) {
     result = Validation::TooManyItems;
     return false;
   }
 
-  for (uint8_t index = 0; index < candidate.profileCount; ++index) {
-    const Profile& profile = candidate.profiles[index];
-    if (profile.section >= sectionCount ||
-        strnlen(profile.id, sizeof(profile.id)) == 0 ||
-        strnlen(profile.id, sizeof(profile.id)) >= sizeof(profile.id) ||
-        !validProfileId(profile.id) ||
-        strnlen(profile.name, sizeof(profile.name)) == 0 ||
-        strnlen(profile.name, sizeof(profile.name)) >= sizeof(profile.name) ||
-        isBlank(profile.name) ||
-        utf8CharacterCount(profile.name, sizeof(profile.name)) >
+  for (uint8_t index = 0; index < candidate.modeCount; ++index) {
+    const ScheduleMode& mode = candidate.scheduleModes[index];
+    if (mode.section >= sectionCount ||
+        strnlen(mode.id, sizeof(mode.id)) == 0 ||
+        strnlen(mode.id, sizeof(mode.id)) >= sizeof(mode.id) ||
+        !validModeId(mode.id) ||
+        strnlen(mode.name, sizeof(mode.name)) == 0 ||
+        strnlen(mode.name, sizeof(mode.name)) >= sizeof(mode.name) ||
+        isBlank(mode.name) ||
+        utf8CharacterCount(mode.name, sizeof(mode.name)) >
             labelMaxCharacters) {
-      result = Validation::InvalidProfile;
+      result = Validation::InvalidModeDefinition;
       return false;
     }
     for (uint8_t previous = 0; previous < index; ++previous) {
-      if (candidate.profiles[previous].section == profile.section &&
-          strcmp(candidate.profiles[previous].id, profile.id) == 0) {
-        result = Validation::InvalidProfile;
+      if (candidate.scheduleModes[previous].section == mode.section &&
+          strcmp(candidate.scheduleModes[previous].id, mode.id) == 0) {
+        result = Validation::InvalidModeDefinition;
         return false;
       }
     }
   }
 
   for (uint8_t section = 0; section < sectionCount; ++section) {
-    uint8_t firstProfileIndex = 0;
-    while (firstProfileIndex < candidate.profileCount &&
-           candidate.profiles[firstProfileIndex].section != section) {
-      ++firstProfileIndex;
+    uint8_t firstModeIndex = 0;
+    while (firstModeIndex < candidate.modeCount &&
+           candidate.scheduleModes[firstModeIndex].section != section) {
+      ++firstModeIndex;
     }
-    if (firstProfileIndex >= candidate.profileCount) {
-      result = Validation::InvalidProfile;
+    if (firstModeIndex >= candidate.modeCount) {
+      result = Validation::InvalidModeDefinition;
       return false;
     }
     for (uint8_t weekday = 0; weekday < 7; ++weekday) {
-      char* assignedProfile = candidate.dayProfiles[section][weekday];
-      if (strnlen(assignedProfile, profileLength) == 0) {
-        strlcpy(assignedProfile, candidate.profiles[firstProfileIndex].id,
-                profileLength);
+      char* assignedMode = candidate.dayModes[section][weekday];
+      if (strnlen(assignedMode, modeIdLength) == 0) {
+        strlcpy(assignedMode, candidate.scheduleModes[firstModeIndex].id,
+                modeIdLength);
       }
       uint8_t assignedIndex = 0;
-      if (!profileIndex(candidate, section, assignedProfile, assignedIndex)) {
-        result = Validation::ProfileInUse;
+      if (!modeIndex(candidate, section, assignedMode, assignedIndex)) {
+        result = Validation::ScheduleModeInUse;
         return false;
       }
     }
   }
 
-  for (uint8_t i = 0; i < candidate.eventCount; ++i) {
-    Event& event = candidate.events[i];
+  for (uint8_t index = 0; index < candidate.eventCount; ++index) {
+    Event& event = candidate.events[index];
     if (event.section >= sectionCount) {
       result = Validation::InvalidSection;
       return false;
@@ -241,16 +237,15 @@ bool replaceSchedule(Snapshot& candidate, Validation& result) {
       result = Validation::InvalidPattern;
       return false;
     }
-    uint8_t eventProfileIndex = 0;
-    if (!profileIndex(candidate, event.section, event.profile,
-                      eventProfileIndex)) {
-      result = Validation::ProfileInUse;
+    uint8_t eventModeIndex = 0;
+    if (!modeIndex(candidate, event.section, event.modeId, eventModeIndex)) {
+      result = Validation::ScheduleModeInUse;
       return false;
     }
-    for (uint8_t j = 0; j < i; ++j) {
-      const Event& other = candidate.events[j];
+    for (uint8_t previous = 0; previous < index; ++previous) {
+      const Event& other = candidate.events[previous];
       if (event.enabled && other.enabled && event.section == other.section &&
-          strcmp(event.profile, other.profile) == 0 &&
+          strcmp(event.modeId, other.modeId) == 0 &&
           event.time[0] == other.time[0] && event.time[1] == other.time[1] &&
           event.time[3] == other.time[3] && event.time[4] == other.time[4] &&
           (event.daysMask & other.daysMask) != 0) {
@@ -259,22 +254,24 @@ bool replaceSchedule(Snapshot& candidate, Validation& result) {
       }
     }
   }
-  for (uint8_t i = 0; i < candidate.exceptionCount; ++i) {
-    if (!validDate(candidate.exceptions[i].date)) {
+
+  for (uint8_t index = 0; index < candidate.exceptionCount; ++index) {
+    if (!validDate(candidate.exceptions[index].date)) {
       result = Validation::InvalidDate;
       return false;
     }
   }
-  for (uint8_t i = 0; i < sectionCount; ++i) {
-    if (candidate.modes[i].mode > Mode::Manual) {
+
+  for (uint8_t section = 0; section < sectionCount; ++section) {
+    if (candidate.modes[section].mode > Mode::Manual) {
       result = Validation::InvalidMode;
       return false;
     }
-    if (candidate.modes[i].mode == Mode::Special) {
-      uint8_t activeProfileIndex = 0;
-      if (!profileIndex(candidate, i, candidate.modes[i].profile,
-                        activeProfileIndex)) {
-        result = Validation::ProfileInUse;
+    if (candidate.modes[section].mode == Mode::Custom) {
+      uint8_t activeModeIndex = 0;
+      if (!modeIndex(candidate, section, candidate.modes[section].modeId,
+                     activeModeIndex)) {
+        result = Validation::ScheduleModeInUse;
         return false;
       }
     }
@@ -299,16 +296,16 @@ void setModes(const SectionMode modes[sectionCount]) {
 const char* validationMessage(Validation validation) {
   switch (validation) {
     case Validation::Ok: return "Valide";
-    case Validation::TooManyItems: return "Trop d'evenements ou d'exceptions";
-    case Validation::InvalidSection: return "Section invalide";
+    case Validation::TooManyItems: return "Trop de sonneries, modes ou exceptions";
+    case Validation::InvalidSection: return "Institution invalide";
     case Validation::InvalidTime: return "Heure attendue au format HH:MM";
     case Validation::InvalidDate: return "Date attendue au format AAAA-MM-JJ";
     case Validation::InvalidPattern: return "Motif de sonnerie invalide";
     case Validation::Overlap: return "Deux sonneries se chevauchent";
-    case Validation::InvalidMode: return "Mode invalide";
-    case Validation::InvalidProfile: return "Profil invalide";
-    case Validation::ProfileInUse: return "Profil utilise par des sonneries, un jour ou un mode actif";
-    case Validation::InvalidLabel: return "Le libelle ne doit pas depasser 24 caracteres";
+    case Validation::InvalidMode: return "Mode actif invalide";
+    case Validation::InvalidModeDefinition: return "Mode horaire invalide";
+    case Validation::ScheduleModeInUse: return "Mode horaire introuvable ou encore utilise";
+    case Validation::InvalidLabel: return "Le nom de sonnerie ne doit pas depasser 24 caracteres";
   }
   return "Erreur de validation";
 }
@@ -316,7 +313,7 @@ const char* validationMessage(Validation validation) {
 const char* modeName(Mode mode) {
   switch (mode) {
     case Mode::Normal: return "normal";
-    case Mode::Special: return "special";
+    case Mode::Custom: return "custom";
     case Mode::Silence: return "silence";
     case Mode::Manual: return "manuel";
   }
@@ -325,23 +322,24 @@ const char* modeName(Mode mode) {
 
 bool parseMode(const char* text, Mode& mode) {
   if (strcmp(text, "normal") == 0) mode = Mode::Normal;
-  else if (strcmp(text, "special") == 0) mode = Mode::Special;
-  else if (strcmp(text, "silence") == 0) mode = Mode::Silence;
+  else if (strcmp(text, "custom") == 0 || strcmp(text, "special") == 0) {
+    mode = Mode::Custom;
+  } else if (strcmp(text, "silence") == 0) mode = Mode::Silence;
   else if (strcmp(text, "manuel") == 0) mode = Mode::Manual;
   else return false;
   return true;
 }
 
-const char* profileForDay(const Snapshot& snapshot, uint8_t section,
-                          uint8_t rtcDayOfWeek) {
+const char* modeForDay(const Snapshot& snapshot, uint8_t section,
+                       uint8_t rtcDayOfWeek) {
   if (section >= sectionCount) return "";
   const uint8_t weekday = static_cast<uint8_t>((rtcDayOfWeek + 6U) % 7U);
-  return snapshot.dayProfiles[section][weekday];
+  return snapshot.dayModes[section][weekday];
 }
 
-bool profileExists(const Snapshot& snapshot, uint8_t section,
-                   const char* profileId) {
+bool scheduleModeExists(const Snapshot& snapshot, uint8_t section,
+                        const char* modeId) {
   uint8_t index = 0;
-  return profileIndex(snapshot, section, profileId, index);
+  return modeIndex(snapshot, section, modeId, index);
 }
 }  // namespace Schedule

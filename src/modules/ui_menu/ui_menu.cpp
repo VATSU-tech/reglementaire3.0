@@ -15,17 +15,17 @@
 
 namespace {
 enum class State : uint8_t {
-  Home, Main, ModeScope, ModeChoice, ModeProfile, ModeDuration, Confirm,
+  Home, Main, ModeScope, ModeChoice, ModeCustom, ModeDuration, Confirm,
   Manual, Test, Infos, Lock
 };
 State state = State::Home;
 uint8_t menuIndex = 0;
 uint8_t scopeIndex = 0;
 uint8_t modeIndex = 0;
-uint8_t profileIndex = 0;
+uint8_t customModeIndex = 0;
 uint8_t durationIndex = 0;
 uint8_t sectionSelection = 7;
-char selectedProfile[Schedule::profileLength] = "normal";
+char selectedModeId[Schedule::modeIdLength] = "normal";
 uint32_t lastActivity = 0;
 Schedule::Snapshot currentPlan = {};
 
@@ -33,9 +33,9 @@ constexpr uint32_t inactivityMs = 15000;
 const char* mainItems[] = {
   "Mode du jour", "Sonnerie manuelle", "Test", "Infos systeme", "Verrouillage"};
 
-bool commonProfileAt(uint8_t wantedIndex, char* profileId,
-                     size_t profileIdCapacity, char* profileName,
-                     size_t profileNameCapacity) {
+bool commonScheduleModeAt(uint8_t wantedIndex, char* modeId,
+                          size_t modeIdCapacity, char* modeName,
+                          size_t modeNameCapacity) {
   Schedule::getSnapshot(currentPlan);
   const Schedule::Snapshot& plan = currentPlan;
   uint8_t firstSection = 0;
@@ -46,32 +46,32 @@ bool commonProfileAt(uint8_t wantedIndex, char* profileId,
   if (firstSection >= Schedule::sectionCount) return false;
 
   uint8_t commonIndex = 0;
-  for (uint8_t index = 0; index < plan.profileCount; ++index) {
-    const Schedule::Profile& candidate = plan.profiles[index];
+  for (uint8_t index = 0; index < plan.modeCount; ++index) {
+    const Schedule::ScheduleMode& candidate = plan.scheduleModes[index];
     if (candidate.section != firstSection) continue;
     bool common = true;
     for (uint8_t section = 0; section < Schedule::sectionCount; ++section) {
       if ((sectionSelection & (1U << section)) != 0 &&
-          !Schedule::profileExists(plan, section, candidate.id)) {
+          !Schedule::scheduleModeExists(plan, section, candidate.id)) {
         common = false;
         break;
       }
     }
     if (!common) continue;
     if (commonIndex++ != wantedIndex) continue;
-    strlcpy(profileId, candidate.id, profileIdCapacity);
-    strlcpy(profileName, candidate.name, profileNameCapacity);
+    strlcpy(modeId, candidate.id, modeIdCapacity);
+    strlcpy(modeName, candidate.name, modeNameCapacity);
     return true;
   }
   return false;
 }
 
-uint8_t commonProfileCount() {
-  char profileId[Schedule::profileLength];
-  char profileName[Schedule::labelLength];
+uint8_t commonScheduleModeCount() {
+  char modeId[Schedule::modeIdLength];
+  char modeName[Schedule::labelLength];
   uint8_t count = 0;
-  while (commonProfileAt(count, profileId, sizeof(profileId), profileName,
-                         sizeof(profileName))) {
+  while (commonScheduleModeAt(count, modeId, sizeof(modeId), modeName,
+                              sizeof(modeName))) {
     ++count;
   }
   return count;
@@ -98,7 +98,7 @@ void applySelectedMode() {
   Schedule::Mode mode;
   switch (modeIndex) {
     case 0: mode = Schedule::Mode::Normal; break;
-    case 1: mode = Schedule::Mode::Special; break;
+    case 1: mode = Schedule::Mode::Custom; break;
     case 2: mode = Schedule::Mode::Silence; break;
     default: mode = Schedule::Mode::Manual; break;
   }
@@ -109,9 +109,9 @@ void applySelectedMode() {
   for (uint8_t section = 0; section < Schedule::sectionCount; ++section) {
     if ((sectionSelection & (1U << section)) == 0) continue;
     plan.modes[section].mode = mode;
-    strlcpy(plan.modes[section].profile,
-            mode == Schedule::Mode::Special ? selectedProfile : "normal",
-            sizeof(plan.modes[section].profile));
+    strlcpy(plan.modes[section].modeId,
+            mode == Schedule::Mode::Custom ? selectedModeId : "normal",
+            sizeof(plan.modes[section].modeId));
     plan.modes[section].expiresAt = expiresAt;
   }
   Schedule::Validation validation;
@@ -121,7 +121,9 @@ void applySelectedMode() {
     state = State::Main;
     return;
   }
-  Logger::modeChange(Schedule::modeName(mode), "bouton", sectionSelection);
+  Logger::modeChange(
+      mode == Schedule::Mode::Custom ? selectedModeId : Schedule::modeName(mode),
+      "bouton", sectionSelection);
   closeMenu(false);
 }
 }  // namespace
@@ -216,52 +218,58 @@ void update() {
       else if (event.id == Buttons::Id::Next) modeIndex = (modeIndex + 1) % 4;
       else if (event.id == Buttons::Id::Ok) {
         if (modeIndex == 1) {
-          profileIndex = 0;
-          state = State::ModeProfile;
-          if (commonProfileCount() > 0) {
-            char profileName[Schedule::labelLength];
-            commonProfileAt(profileIndex, selectedProfile, sizeof(selectedProfile),
-                            profileName, sizeof(profileName));
-            Display::showMenu("PROFIL ACTIF", profileName, "OK pour choisir");
+          customModeIndex = 0;
+          state = State::ModeCustom;
+          if (commonScheduleModeCount() > 0) {
+            char customModeName[Schedule::labelLength];
+            commonScheduleModeAt(customModeIndex, selectedModeId,
+                                 sizeof(selectedModeId), customModeName,
+                                 sizeof(customModeName));
+            Display::showMenu("MODE PERSONNALISE", customModeName,
+                              "OK pour choisir");
           } else {
-            Display::showMenu("PROFIL ACTIF", "Aucun profil commun",
-                              "Creer profils web");
+            Display::showMenu("MODE PERSONNALISE", "Aucun mode commun",
+                              "Creer modes sur web");
           }
         } else {
           state = State::ModeDuration;
           durationIndex = 0;
         }
       }
-      const char* modes[] = {"Normal", "Journee speciale",
+      const char* modes[] = {"Normal", "Mode personnalise",
                              "Silence", "Manuel"};
       if (state == State::ModeChoice) {
         Display::showMenu("MODE", modes[modeIndex], "");
       }
       continue;
     }
-    if (state == State::ModeProfile) {
-      const uint8_t profileCount = commonProfileCount();
-      if (event.id == Buttons::Id::Previous && profileCount > 0) {
-        profileIndex = static_cast<uint8_t>((profileIndex + profileCount - 1) %
-                                            profileCount);
-      } else if (event.id == Buttons::Id::Next && profileCount > 0) {
-        profileIndex = static_cast<uint8_t>((profileIndex + 1) % profileCount);
-      } else if (event.id == Buttons::Id::Ok && profileCount > 0) {
-        char profileName[Schedule::labelLength];
-        commonProfileAt(profileIndex, selectedProfile, sizeof(selectedProfile),
-                        profileName, sizeof(profileName));
+    if (state == State::ModeCustom) {
+      const uint8_t customModeCount = commonScheduleModeCount();
+      if (event.id == Buttons::Id::Previous && customModeCount > 0) {
+        customModeIndex = static_cast<uint8_t>(
+            (customModeIndex + customModeCount - 1) % customModeCount);
+      } else if (event.id == Buttons::Id::Next && customModeCount > 0) {
+        customModeIndex = static_cast<uint8_t>(
+            (customModeIndex + 1) % customModeCount);
+      } else if (event.id == Buttons::Id::Ok && customModeCount > 0) {
+        char customModeName[Schedule::labelLength];
+        commonScheduleModeAt(customModeIndex, selectedModeId,
+                             sizeof(selectedModeId), customModeName,
+                             sizeof(customModeName));
         state = State::ModeDuration;
         durationIndex = 0;
       }
-      char profileName[Schedule::labelLength] = "Aucun profil";
-      if (profileCount > 0) {
-        commonProfileAt(profileIndex, selectedProfile, sizeof(selectedProfile),
-                        profileName, sizeof(profileName));
+      char customModeName[Schedule::labelLength] = "Aucun mode";
+      if (customModeCount > 0) {
+        commonScheduleModeAt(customModeIndex, selectedModeId,
+                             sizeof(selectedModeId), customModeName,
+                             sizeof(customModeName));
       }
       if (state == State::ModeDuration) {
         Display::showMenu("DUREE", "Aujourd'hui", "");
       } else {
-        Display::showMenu("PROFIL ACTIF", profileName, "OK pour choisir");
+        Display::showMenu("MODE PERSONNALISE", customModeName,
+                          "OK pour choisir");
       }
       continue;
     }

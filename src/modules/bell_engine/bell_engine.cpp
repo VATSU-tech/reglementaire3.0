@@ -38,7 +38,7 @@ uint32_t localDateKey(const DateTime& now) {
 
 uint32_t eventSignature(const Schedule::Event& event) {
   uint32_t hash = 2166136261UL;
-  const char* values[] = {event.time, event.profile};
+  const char* values[] = {event.time, event.modeId};
   hash = (hash ^ event.section) * 16777619UL;
   hash = (hash ^ event.daysMask) * 16777619UL;
   hash = (hash ^ static_cast<uint8_t>(event.enabled)) * 16777619UL;
@@ -48,16 +48,17 @@ uint32_t eventSignature(const Schedule::Event& event) {
   return hash;
 }
 
-const char* activeProfile(const Schedule::Snapshot& plan, uint8_t section,
-                          uint8_t rtcWeekday, uint32_t currentTime) {
+const char* activeScheduleMode(const Schedule::Snapshot& plan,
+                               uint8_t section, uint8_t rtcWeekday,
+                               uint32_t currentTime) {
   const Schedule::SectionMode& mode = plan.modes[section];
   if (mode.mode == Schedule::Mode::Silence ||
       mode.mode == Schedule::Mode::Manual) return nullptr;
-  if (mode.mode == Schedule::Mode::Special &&
+  if (mode.mode == Schedule::Mode::Custom &&
       (mode.expiresAt == 0 || currentTime < mode.expiresAt)) {
-    return mode.profile;
+    return mode.modeId;
   }
-  return Schedule::profileForDay(plan, section, rtcWeekday);
+  return Schedule::modeForDay(plan, section, rtcWeekday);
 }
 
 void activateBell(uint8_t section, Schedule::BellPattern pattern,
@@ -123,9 +124,9 @@ void update(uint32_t now) {
       lastEventSignature[index] = signature;
       lastFiredDate[index] = UINT32_MAX;
     }
-    const char* profile =
-        activeProfile(plan, event.section, currentTime.dayOfTheWeek(),
-                      currentTime.unixtime());
+    const char* activeMode =
+        activeScheduleMode(plan, event.section, currentTime.dayOfTheWeek(),
+                           currentTime.unixtime());
     if (key == suppressedBootMinute || !event.enabled ||
         (event.daysMask & today) == 0 ||
         event.time[0] != (currentTime.hour() / 10 + '0') ||
@@ -133,7 +134,7 @@ void update(uint32_t now) {
         event.time[3] != (currentTime.minute() / 10 + '0') ||
         event.time[4] != (currentTime.minute() % 10 + '0') ||
         lastFiredDate[index] == dateKey ||
-        profile == nullptr || strcmp(profile, event.profile) != 0) {
+        activeMode == nullptr || strcmp(activeMode, event.modeId) != 0) {
       continue;
     }
     lastFiredDate[index] = dateKey;

@@ -31,14 +31,40 @@ bool eventMatchesMode(const Schedule::Snapshot& plan,
       mode.mode == Schedule::Mode::Manual) {
     return false;
   }
-  const char* activeProfile =
-      mode.mode == Schedule::Mode::Special &&
+  const char* activeMode =
+      mode.mode == Schedule::Mode::Custom &&
               (mode.expiresAt == 0 ||
                candidateTime.unixtime() < mode.expiresAt)
-          ? mode.profile
-          : Schedule::profileForDay(plan, event.section,
-                                    candidateTime.dayOfTheWeek());
-  return strcmp(event.profile, activeProfile) == 0;
+          ? mode.modeId
+          : Schedule::modeForDay(plan, event.section,
+                                 candidateTime.dayOfTheWeek());
+  return strcmp(event.modeId, activeMode) == 0;
+}
+
+const char* namedMode(const Schedule::Snapshot& plan, uint8_t section,
+                      const char* modeId) {
+  for (uint8_t index = 0; index < plan.modeCount; ++index) {
+    const Schedule::ScheduleMode& mode = plan.scheduleModes[index];
+    if (mode.section == section && strcmp(mode.id, modeId) == 0) {
+      return mode.name;
+    }
+  }
+  return modeId;
+}
+
+const char* currentModeName(const Schedule::Snapshot& plan, uint8_t section,
+                            const DateTime& now) {
+  const Schedule::SectionMode& mode = plan.modes[section];
+  if (mode.mode == Schedule::Mode::Silence ||
+      mode.mode == Schedule::Mode::Manual) {
+    return Schedule::modeName(mode.mode);
+  }
+  if (mode.mode == Schedule::Mode::Custom &&
+      (mode.expiresAt == 0 || now.unixtime() < mode.expiresAt)) {
+    return namedMode(plan, section, mode.modeId);
+  }
+  return namedMode(plan, section,
+                   Schedule::modeForDay(plan, section, now.dayOfTheWeek()));
 }
 
 void drawNextBell(const Schedule::Snapshot& plan, const DateTime& now) {
@@ -160,13 +186,17 @@ void update() {
   screen->setTextColor(ST77XX_WHITE);
   screen->setCursor(4, 68);
   screen->print("M:");
-  screen->print(Schedule::modeName(plan.modes[0].mode));
+  char modeText[9];
+  snprintf(modeText, sizeof(modeText), "%.7s", currentModeName(plan, 0, time));
+  screen->print(modeText);
   screen->setCursor(58, 68);
   screen->print("P:");
-  screen->print(Schedule::modeName(plan.modes[1].mode));
+  snprintf(modeText, sizeof(modeText), "%.7s", currentModeName(plan, 1, time));
+  screen->print(modeText);
   screen->setCursor(112, 68);
   screen->print("S:");
-  screen->print(Schedule::modeName(plan.modes[2].mode));
+  snprintf(modeText, sizeof(modeText), "%.7s", currentModeName(plan, 2, time));
+  screen->print(modeText);
   drawNextBell(plan, time);
   screen->setTextColor(RtcClock::isAvailable() ? ST77XX_GREEN : ST77XX_RED);
   screen->setCursor(4, 110);
