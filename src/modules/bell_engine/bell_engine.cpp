@@ -18,6 +18,13 @@ bool bellActive = false;
 bool relayEnabled = false;
 uint32_t relayStarted = 0;
 uint32_t relayDuration = 0;
+uint32_t relayPhaseStarted = 0;
+uint8_t relayPhase = 0;
+uint8_t activeRelayMask = 0;
+uint8_t activeSectionMask = 0;
+bool simulationMode = false;
+bool emergencyActive = false;
+Schedule::BellPattern activePattern = Schedule::BellPattern::Short;
 uint32_t suppressedBootMinute = UINT32_MAX;
 uint32_t seenClockRevision = 0;
 uint32_t lastFiredDate[Schedule::maxEvents] = {};
@@ -86,27 +93,57 @@ const Schedule::Exception* exceptionForDate(
 void activateBell(uint8_t section, Schedule::BellPattern pattern,
                   uint32_t now, const char* label, const char* source,
                   bool simulate) {
-  bellActive = true;
-  relayEnabled = !simulate;
-  relayStarted = now;
-  relayDuration = pattern == Schedule::BellPattern::Long ? 900U : 300U;
-  if (!simulate) {
-    Relays::set(static_cast<Relays::Section>(section), true);
+  if (!bellActive) {
+    bellActive = true;
+    emergencyActive = false;
+    relayStarted = now;
+    relayDuration = pattern == Schedule::BellPattern::Long
+                        ? 900U
+                        : pattern == Schedule::BellPattern::Double ? 680U
+                                                                   : 300U;
+    activePattern = pattern;
+    simulationMode = simulate;
+    relayEnabled = false;
+    relayPhase = 0;
+    relayPhaseStarted = now;
+    switch (pattern) {
+      case Schedule::BellPattern::Long: Buzzer::play(Buzzer::Pattern::BellLong); break;
+      case Schedule::BellPattern::Short: Buzzer::play(Buzzer::Pattern::BellShort); break;
+      case Schedule::BellPattern::Double: Buzzer::play(Buzzer::Pattern::BellDouble); break;
+    }
   }
-  switch (pattern) {
-    case Schedule::BellPattern::Long: Buzzer::play(Buzzer::Pattern::BellLong); break;
-    case Schedule::BellPattern::Short: Buzzer::play(Buzzer::Pattern::BellShort); break;
-    case Schedule::BellPattern::Double: Buzzer::play(Buzzer::Pattern::BellDouble); break;
+  activeSectionMask |= static_cast<uint8_t>(1U << section);
+  if (!simulate) {
+    activeRelayMask |= static_cast<uint8_t>(1U << section);
+    simulationMode = false;
+    Relays::set(static_cast<Relays::Section>(section), true);
+    relayEnabled = true;
   }
   Logger::bell(section, simulate ? "simulation" : source, label);
 }
 
 void deactivateRelay() {
-  if (relayEnabled) {
-    Relays::setAll(false);
-    relayEnabled = false;
+  for (uint8_t section = 0; section < Schedule::sectionCount; ++section) {
+    if ((activeRelayMask & (1U << section)) != 0) {
+      Relays::set(static_cast<Relays::Section>(section), false);
+    }
   }
+  activeRelayMask = 0;
+  activeSectionMask = 0;
+  relayEnabled = false;
+  simulationMode = false;
   bellActive = false;
+  emergencyActive = false;
+}
+
+void setActiveRelays(bool enabled) {
+  if (simulationMode) return;
+  for (uint8_t section = 0; section < Schedule::sectionCount; ++section) {
+    if ((activeRelayMask & (1U << section)) != 0) {
+      Relays::set(static_cast<Relays::Section>(section), enabled);
+    }
+  }
+  relayEnabled = enabled;
 }
 }  // namespace
 
@@ -134,7 +171,25 @@ void update(uint32_t now) {
       xSemaphoreTake(stateMutex, 0) != pdTRUE) {
     return;
   }
-  if (bellActive && now - relayStarted >= relayDuration) deactivateRelay();
+  if (bellActive) {
+    if (activePattern == Schedule::BellPattern::Double) {
+      if (relayPhase == 0 && now - relayPhaseStarted >= 250U) {
+        setActiveRelays(false);
+        relayPhase = 1;
+        relayPhaseStarted = now;
+      } else if (relayPhase == 1 &&
+                 now - relayPhaseStarted >= 180U) {
+        setActiveRelays(true);
+        relayPhase = 2;
+        relayPhaseStarted = now;
+      } else if (relayPhase == 2 &&
+                 now - relayPhaseStarted >= 250U) {
+        deactivateRelay();
+      }
+    } else if (now - relayStarted >= relayDuration) {
+      deactivateRelay();
+    }
+  }
   if (!RtcClock::isAvailable() || !RtcClock::update()) {
     xSemaphoreGive(stateMutex);
     return;
@@ -206,6 +261,22 @@ void update(uint32_t now) {
   xSemaphoreGive(stateMutex);
 }
 
+bool getStatus(Status& output) {
+  if (stateMutex == nullptr ||
+      xSemaphoreTake(stateMutex, 0) != pdTRUE) {
+    return false;
+  }
+  output.active = bellActive;
+  output.simulation = simulationMode;
+  output.emergency = emergencyActive;
+  output.sectionMask = activeSectionMask;
+  const uint32_t elapsed = millis() - relayStarted;
+  output.remainingMs =
+      bellActive && elapsed < relayDuration ? relayDuration - elapsed : 0;
+  xSemaphoreGive(stateMutex);
+  return true;
+}
+
 bool requestManual(uint8_t sectionMask, Schedule::BellPattern pattern,
                    const char* source, bool simulate) {
   if (stateMutex == nullptr ||
@@ -220,7 +291,7 @@ bool requestManual(uint8_t sectionMask, Schedule::BellPattern pattern,
   uint8_t eligibleSections = 0;
   for (uint8_t section = 0; section < Schedule::sectionCount; ++section) {
     if ((sectionMask & (1U << section)) != 0 &&
-        modes[section].mode != Schedule::Mode::Silence) {
+        (simulate || modes[section].mode != Schedule::Mode::Silence)) {
       eligibleSections |= static_cast<uint8_t>(1U << section);
     }
   }
@@ -244,16 +315,26 @@ bool requestManual(uint8_t sectionMask, Schedule::BellPattern pattern,
   return true;
 }
 
-void requestEmergency() {
+void requestEmergency(const char* source) {
   if (stateMutex != nullptr) xSemaphoreTake(stateMutex, portMAX_DELAY);
   if (bellActive) deactivateRelay();
+  activeRelayMask = 7;
+  activeSectionMask = 7;
+  simulationMode = false;
+  emergencyActive = true;
+  relayPhase = 0;
+  activePattern = Schedule::BellPattern::Short;
   Buzzer::play(Buzzer::Pattern::Emergency);
   Relays::setAll(true);
   relayEnabled = true;
   bellActive = true;
   relayStarted = millis();
   relayDuration = 3000;
-  Logger::modeChange("urgence", "bouton", 7);
+  Logger::modeChange("urgence", source != nullptr &&
+                                      strcmp(source, "web") == 0
+                                  ? "web"
+                                  : "bouton",
+                     7);
   if (stateMutex != nullptr) xSemaphoreGive(stateMutex);
 }
 }  // namespace BellEngine
