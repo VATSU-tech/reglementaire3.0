@@ -16,6 +16,7 @@
 #include "../rtc_clock/rtc_clock.h"
 #include "../schedule/schedule.h"
 #include "../storage/storage.h"
+#include "../ui_menu/ui_menu.h"
 
 namespace {
 AsyncWebServer server(80);
@@ -352,7 +353,9 @@ void configureApi() {
           return;
         }
         output["ok"] = true;
-        output["token"] = Auth::token();
+        char token[33];
+        Auth::copyToken(token, sizeof(token));
+        output["token"] = token;
         output["forcedChange"] = Auth::needsForcedChange();
         sendJson(request, output);
       });
@@ -363,44 +366,65 @@ void configureApi() {
   auto* passwordHandler = new AsyncCallbackJsonWebHandler(
       "/api/auth/change-password",
       [](AsyncWebServerRequest* request, JsonVariant& input) {
+        if (!Auth::needsForcedChange() && !authenticated(request)) {
+          request->send(401, "application/json",
+                        "{\"ok\":false,\"error\":\"Authentification requise\"}");
+          return;
+        }
         JsonDocument output;
         const char* currentPassword = input["currentPassword"] | "";
         const char* newPassword = input["newPassword"] | "";
-        if (strlen(newPassword) < 8) {
+        if (strlen(currentPassword) > 64 || strlen(newPassword) < 8 ||
+            strlen(newPassword) > 64) {
           output["ok"] = false;
-          output["error"] = "Le nouveau mot de passe doit contenir au moins 8 caracteres";
+          output["error"] = "Le mot de passe doit contenir 8 a 64 caracteres";
           sendJson(request, output, 400);
           return;
         }
         if (!Auth::changePassword(currentPassword, newPassword)) {
           output["ok"] = false;
           output["error"] = "Mot de passe actuel incorrect ou sauvegarde impossible";
-          sendJson(request, output, 401);
+          sendJson(request, output, 400);
           return;
         }
         output["ok"] = true;
-        output["token"] = Auth::token();
+        char token[33];
+        Auth::copyToken(token, sizeof(token));
+        output["token"] = token;
         sendJson(request, output);
       });
   passwordHandler->setMethod(HTTP_POST);
   passwordHandler->setMaxContentLength(512);
   server.addHandler(passwordHandler);
 
-  server.on("/api/auth/logout", HTTP_POST, [](AsyncWebServerRequest* request) {
-    if (!authenticated(request)) {
-      request->send(401, "application/json",
-                    "{\"ok\":false,\"error\":\"Session invalide\"}");
-      return;
-    }
-    const String token = request->getHeader("X-Auth-Token")->value();
-    Auth::logout(token.c_str());
-    request->send(200, "application/json", "{\"ok\":true}");
-  });
+  auto* logoutHandler = new AsyncCallbackJsonWebHandler(
+      "/api/auth/logout",
+      [](AsyncWebServerRequest* request, JsonVariant&) {
+        if (!authenticated(request)) {
+          request->send(401, "application/json",
+                        "{\"ok\":false,\"error\":\"Session invalide\"}");
+          return;
+        }
+        const String token = request->getHeader("X-Auth-Token")->value();
+        Auth::logout(token.c_str());
+        request->send(200, "application/json", "{\"ok\":true}");
+      });
+  logoutHandler->setMethod(HTTP_POST);
+  logoutHandler->setMaxContentLength(64);
+  server.addHandler(logoutHandler);
 
   server.on("/api/etat", HTTP_GET, [](AsyncWebServerRequest* request) {
+    if (!authenticated(request)) {
+      request->send(401, "application/json",
+                    "{\"ok\":false,\"error\":\"Authentification requise\"}");
+      return;
+    }
     JsonDocument document;
-    document["connected"] = Network::isConnected();
-    document["ip"] = Network::ipAddress();
+    document["connected"] = Network::isWifiConnected();
+    document["apMode"] = Network::isAccessPointMode();
+    char ip[16];
+    Network::copyIpAddress(ip, sizeof(ip));
+    document["ip"] = ip;
     document["rtc"] = RtcClock::isAvailable();
     document["rtcLowBattery"] = RtcClock::hasLowBattery();
     JsonArray modes = document.createNestedArray("modes");
@@ -435,6 +459,96 @@ void configureApi() {
     }
     sendJson(request, document);
   });
+
+  server.on("/api/network/config", HTTP_GET,
+            [](AsyncWebServerRequest* request) {
+              if (!authenticated(request)) {
+                request->send(401, "application/json",
+                              "{\"ok\":false,\"error\":\"Authentification requise\"}");
+                return;
+              }
+              char ssid[33] = {};
+              if (!Network::getConfiguredSsid(ssid, sizeof(ssid))) {
+                request->send(500, "application/json",
+                              "{\"ok\":false,\"error\":\"Lecture de la configuration Wi-Fi impossible\"}");
+                return;
+              }
+              JsonDocument output;
+              output["ssid"] = ssid;
+              output["connected"] = Network::isWifiConnected();
+              output["apMode"] = Network::isAccessPointMode();
+              sendJson(request, output);
+            });
+
+  auto* wifiConfigHandler = new AsyncCallbackJsonWebHandler(
+      "/api/network/config",
+      [](AsyncWebServerRequest* request, JsonVariant& input) {
+        if (!authenticated(request)) {
+          request->send(401, "application/json",
+                        "{\"ok\":false,\"error\":\"Authentification requise\"}");
+          return;
+        }
+        if (!input["ssid"].is<const char*>() ||
+            !input["password"].is<const char*>()) {
+          request->send(400, "application/json",
+                        "{\"ok\":false,\"error\":\"SSID et mot de passe requis\"}");
+          return;
+        }
+        const char* ssid = input["ssid"].as<const char*>();
+        const char* password = input["password"].as<const char*>();
+        const size_t ssidLength = strlen(ssid);
+        const size_t passwordLength = strlen(password);
+        if (ssidLength == 0 || ssidLength > 32 ||
+            (passwordLength != 0 &&
+             (passwordLength < 8 || passwordLength > 63))) {
+          request->send(400, "application/json",
+                        "{\"ok\":false,\"error\":\"SSID invalide ou mot de passe Wi-Fi hors limites\"}");
+          return;
+        }
+        if (!Network::saveCredentials(ssid, password)) {
+          request->send(500, "application/json",
+                        "{\"ok\":false,\"error\":\"Enregistrement des identifiants Wi-Fi impossible\"}");
+          return;
+        }
+        Logger::add("reseau", "Identifiants Wi-Fi mis a jour depuis le Web");
+        JsonDocument output;
+        output["ok"] = true;
+        output["restartAfterMs"] = 2000;
+        sendJson(request, output);
+      });
+  wifiConfigHandler->setMethod(HTTP_POST);
+  wifiConfigHandler->setMaxContentLength(256);
+  server.addHandler(wifiConfigHandler);
+
+  auto* menuPinHandler = new AsyncCallbackJsonWebHandler(
+      "/api/menu/pin",
+      [](AsyncWebServerRequest* request, JsonVariant& input) {
+        if (!authenticated(request)) {
+          request->send(401, "application/json",
+                        "{\"ok\":false,\"error\":\"Authentification requise\"}");
+          return;
+        }
+        const char* pin = input["pin"] | "";
+        bool validPin = strlen(pin) == 4;
+        for (size_t index = 0; validPin && index < 4; ++index) {
+          validPin = pin[index] >= '0' && pin[index] <= '9';
+        }
+        if (!validPin) {
+          request->send(400, "application/json",
+                        "{\"ok\":false,\"error\":\"Le code PIN doit contenir exactement quatre chiffres\"}");
+          return;
+        }
+        if (!UiMenu::setPin(pin)) {
+          request->send(500, "application/json",
+                        "{\"ok\":false,\"error\":\"Enregistrement du code PIN impossible\"}");
+          return;
+        }
+        Logger::add("securite", "Code PIN du menu modifie depuis le Web");
+        request->send(200, "application/json", "{\"ok\":true}");
+      });
+  menuPinHandler->setMethod(HTTP_POST);
+  menuPinHandler->setMaxContentLength(128);
+  server.addHandler(menuPinHandler);
 
   server.on("/api/rtc", HTTP_GET, [](AsyncWebServerRequest* request) {
     if (!authenticated(request)) {
@@ -773,19 +887,53 @@ void configureApi() {
   modeHandler->setMaxContentLength(512);
   server.addHandler(modeHandler);
 
-  server.on("/api/test", HTTP_POST, [](AsyncWebServerRequest* request) {
-    if (!authenticated(request)) {
-      request->send(401, "application/json",
-                    "{\"ok\":false,\"error\":\"Authentification requise\"}");
-      return;
-    }
-    const bool started = BellEngine::requestManual(
-        7, Schedule::BellPattern::Short, "web", true);
-    JsonDocument document;
-    document["started"] = started;
-    document["simulation"] = true;
-    sendJson(request, document);
-  });
+  auto* testHandler = new AsyncCallbackJsonWebHandler(
+      "/api/test",
+      [](AsyncWebServerRequest* request, JsonVariant&) {
+        if (!authenticated(request)) {
+          request->send(401, "application/json",
+                        "{\"ok\":false,\"error\":\"Authentification requise\"}");
+          return;
+        }
+        const bool started = BellEngine::requestManual(
+            7, Schedule::BellPattern::Short, "web", true);
+        JsonDocument document;
+        document["started"] = started;
+        document["simulation"] = true;
+        sendJson(request, document);
+      });
+  testHandler->setMethod(HTTP_POST);
+  testHandler->setMaxContentLength(64);
+  server.addHandler(testHandler);
+
+  auto* emergencyHandler = new AsyncCallbackJsonWebHandler(
+      "/api/urgence",
+      [](AsyncWebServerRequest* request, JsonVariant& input) {
+        if (!authenticated(request)) {
+          request->send(401, "application/json",
+                        "{\"ok\":false,\"error\":\"Authentification requise\"}");
+          return;
+        }
+        const JsonVariantConst phrase = input["confirmation"];
+        const JsonVariantConst secondConfirmation =
+            input["secondConfirmation"];
+        if (!phrase.is<const char*>() ||
+            strcmp(phrase.as<const char*>(), "URGENCE") != 0 ||
+            !secondConfirmation.is<bool>() ||
+            !secondConfirmation.as<bool>()) {
+          request->send(400, "application/json",
+                        "{\"ok\":false,\"error\":\"Les deux confirmations sont requises\"}");
+          return;
+        }
+        BellEngine::requestEmergency("web");
+        JsonDocument output;
+        output["ok"] = true;
+        output["triggered"] = true;
+        sendJson(request, output);
+      });
+  emergencyHandler->setMethod(HTTP_POST);
+  emergencyHandler->setMaxContentLength(128);
+  server.addHandler(emergencyHandler);
 
   auto* manualBellHandler = new AsyncCallbackJsonWebHandler(
       "/api/sonnerie-manuelle",
@@ -847,11 +995,29 @@ void configureApi() {
     JsonDocument document;
     JsonArray entries = document.createNestedArray("entries");
     char line[180];
-    for (size_t index = 0; index < Logger::count(); ++index) {
-      if (Logger::read(index, line, sizeof(line))) entries.add(line);
+    const size_t count = Logger::count();
+    for (size_t offset = 0; offset < count; ++offset) {
+      if (Logger::read(count - offset - 1, line, sizeof(line))) {
+        entries.add(line);
+      }
     }
     sendJson(request, document);
   });
+
+  auto* clearJournalHandler = new AsyncCallbackJsonWebHandler(
+      "/api/journal/effacer",
+      [](AsyncWebServerRequest* request, JsonVariant&) {
+        if (!authenticated(request)) {
+          request->send(401, "application/json",
+                        "{\"ok\":false,\"error\":\"Authentification requise\"}");
+          return;
+        }
+        Logger::clear();
+        request->send(200, "application/json", "{\"ok\":true}");
+      });
+  clearJournalHandler->setMethod(HTTP_POST);
+  clearJournalHandler->setMaxContentLength(64);
+  server.addHandler(clearJournalHandler);
 
   server.serveStatic("/", LittleFS, "/").setDefaultFile("index.html");
   server.onNotFound([](AsyncWebServerRequest* request) {
