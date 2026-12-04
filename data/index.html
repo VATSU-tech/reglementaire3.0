@@ -66,9 +66,18 @@
           <p class="section-name">Personnalisation par institution</p>
           <h2>Modes horaires</h2>
         </div>
-        <button id="saveScheduleModes" class="primary" type="button">Enregistrer modes et calendrier</button>
+        <div class="editor-actions">
+          <button id="exportPlanning" class="secondary" type="button">Exporter JSON</button>
+          <button id="importPlanningButton" class="secondary" type="button">Importer JSON</button>
+          <input id="importPlanning" type="file" accept="application/json,.json" hidden>
+          <button id="saveScheduleModes" class="primary" type="button">Enregistrer</button>
+        </div>
       </div>
       <p class="form-help">Créez et personnalisez ici les modes horaires. Dans l’onglet Modes, vous pourrez ensuite choisir le mode à activer pour chaque institution.</p>
+      <div class="editor-meta" aria-live="polite">
+        <p id="scheduleEditorStatus" class="save-state">Planning enregistré</p>
+        <p id="scheduleQuotas" class="quota-counts"></p>
+      </div>
       <div id="scheduleModeGroups" class="schedule-mode-groups"></div>
       <section class="exceptions-panel">
         <div class="toolbar">
@@ -125,12 +134,46 @@
         </label>
         <button type="submit" class="primary">Appliquer</button>
       </form>
+      <section class="manual-bell-panel">
+        <div>
+          <h3>Sonnerie manuelle</h3>
+          <p>Déclenche les relais des institutions choisies. Cette commande est distincte du test sans relais.</p>
+        </div>
+        <form id="manualBellForm" class="manual-bell-form">
+          <label>Portée
+            <select id="manualBellScope">
+              <option value="1">Maternelle</option>
+              <option value="2">Primaire</option>
+              <option value="4">Secondaire</option>
+              <option value="0">Plusieurs institutions…</option>
+              <option value="7">Toute l’école</option>
+            </select>
+          </label>
+          <fieldset id="manualBellSectionChoices" class="mode-section-choices" hidden>
+            <legend>Institutions concernées</legend>
+            <label><input class="manual-bell-section-choice" type="checkbox" value="0"> Maternelle</label>
+            <label><input class="manual-bell-section-choice" type="checkbox" value="1"> Primaire</label>
+            <label><input class="manual-bell-section-choice" type="checkbox" value="2"> Secondaire</label>
+          </fieldset>
+          <label>Motif
+            <select id="manualBellPattern">
+              <option value="courte">Courte</option>
+              <option value="longue">Longue</option>
+              <option value="double">Double</option>
+            </select>
+          </label>
+          <button class="primary" type="submit">Déclencher la sonnerie</button>
+        </form>
+      </section>
     </section>
 
     <section id="etat" class="view">
       <div class="toolbar">
         <div><p class="section-name">Synchronisation</p><h2>État du système</h2></div>
       </div>
+      <p id="rtcBatteryWarning" class="warning-banner" role="status" hidden>
+        La pile du RTC est faible. L’heure peut être perdue après une coupure d’alimentation.
+      </p>
       <dl id="stateGrid" class="state-grid"></dl>
       <section class="rtc-panel">
         <div>
@@ -158,6 +201,9 @@
         <div><p class="section-name">Historique</p><h2>Journal</h2></div>
         <button id="refreshJournal" class="secondary">Actualiser</button>
       </div>
+      <label class="journal-filter">Filtrer le journal
+        <input id="journalFilter" type="search" placeholder="Mode, sonnerie, source…">
+      </label>
       <div id="journalEntries" class="journal"></div>
     </section>
   </main>

@@ -7,6 +7,8 @@ let token = sessionStorage.getItem("authToken") || "";
 let planning = { events: [], exceptions: [] };
 let scheduleData = { scheduleModes: [], dayModes: [] };
 let activeModes = [];
+let journalEntries = [];
+let hasUnsavedChanges = false;
 const selectedModeBySection = {};
 const editingModeId = ["", "", ""];
 
@@ -39,6 +41,26 @@ function toast(message) {
   element.textContent = message;
   element.classList.add("show");
   setTimeout(() => element.classList.remove("show"), 2600);
+}
+
+function updateEditorMeta() {
+  const status = $("#scheduleEditorStatus");
+  if (status) {
+    status.textContent = hasUnsavedChanges
+      ? "Modifications non enregistrées"
+      : "Planning enregistré";
+    status.classList.toggle("is-dirty", hasUnsavedChanges);
+  }
+  const quotas = $("#scheduleQuotas");
+  if (quotas) {
+    quotas.textContent =
+      `Sonneries ${planning.events.length}/96 · Modes ${scheduleData.scheduleModes.length}/24 · Exceptions ${planning.exceptions.length}/24`;
+  }
+}
+
+function markUnsaved() {
+  hasUnsavedChanges = true;
+  updateEditorMeta();
 }
 
 function headers() {
@@ -98,7 +120,7 @@ function modeOptions(section, selectedId) {
 }
 
 function eventRow(event, index, modeId) {
-  const days = Number(event.days || 127);
+  const days = Number(event.days ?? 127);
   return `<article class="event-row" data-event-index="${index}" data-mode-id="${escapeHtml(modeId)}">
     <label class="event-enabled"><input data-field="enabled" type="checkbox" ${event.enabled ? "checked" : ""}> Actif</label>
     <label>Heure<input data-field="time" type="time" value="${escapeHtml(event.time || "08:00")}" required></label>
@@ -183,10 +205,11 @@ function renderModesEditor() {
     container.append(group);
   });
   renderExceptions();
+  updateEditorMeta();
 }
 
 function exceptionModesForSection(section) {
-  let modes = modesForSection(section);
+  let modes = modesForSection(section === 255 ? 0 : section);
   if (section === 255) {
     modes = modes.filter((mode) =>
       sectionNames.every((_, index) =>
@@ -251,6 +274,7 @@ function addMode(section) {
   const mode = { section, id: makeModeId(section, name), name };
   scheduleData.scheduleModes.push(mode);
   editingModeId[section] = mode.id;
+  markUnsaved();
   renderModesEditor();
 }
 
@@ -272,6 +296,7 @@ function duplicateMode(section) {
   scheduleData.scheduleModes.push(copy);
   sourceEvents.forEach((event) => planning.events.push({ ...event, modeId: copy.id }));
   editingModeId[section] = copy.id;
+  markUnsaved();
   renderModesEditor();
   toast("Mode dupliqué. Enregistrez pour conserver les changements.");
 }
@@ -289,12 +314,17 @@ function deleteMode(section) {
     item.section === section && item.modeId === mode.id);
   const selectedAsActive = activeModes.some((item, index) =>
     index === section && item.mode === "custom" && item.modeId === mode.id);
-  if (usedByEvent || assignedToDay || selectedAsActive) {
-    toast("Ce mode est encore utilisé. Réaffectez ses sonneries, ses jours et son mode actif avant suppression.");
+  const usedByException = planning.exceptions.some((exception) =>
+    exception.enabled && !exception.silent &&
+    (Number(exception.section) === section || Number(exception.section) === 255) &&
+    exception.modeId === mode.id);
+  if (usedByEvent || assignedToDay || selectedAsActive || usedByException) {
+    toast("Ce mode est encore utilisé. Réaffectez ses sonneries, ses jours, exceptions et son mode actif avant suppression.");
     return;
   }
   scheduleData.scheduleModes = scheduleData.scheduleModes.filter((item) => item !== mode);
   editingModeId[section] = modesForSection(section)[0]?.id || "";
+  markUnsaved();
   renderModesEditor();
 }
 
@@ -309,6 +339,7 @@ function addEvent(section) {
     enabled: true, section, days: 127, time: "08:00", label: "",
     modeId: mode.id, pattern: 1
   });
+  markUnsaved();
   renderModesEditor();
 }
 
@@ -366,6 +397,7 @@ async function loadPlanning() {
   planning = schedule;
   scheduleData = modes;
   activeModes = active.modes || [];
+  hasUnsavedChanges = false;
   renderModesEditor();
   updateModeChoices();
 }
@@ -466,6 +498,7 @@ async function loadStatus() {
   ]);
   activeModes = active.modes || [];
   $("#rtcStatus").textContent = data.rtc ? "RTC connecté" : "RTC absent";
+  $("#rtcBatteryWarning").hidden = !data.rtcLowBattery;
   $("#stateGrid").innerHTML = `
     <div><dt>Adresse IP</dt><dd>${escapeHtml(data.ip)}</dd></div>
     <div><dt>Connexion</dt><dd>${data.connected ? "Connecté" : "Point d'accès"}</dd></div>
@@ -479,8 +512,14 @@ async function loadStatus() {
           ? `Auto · ${custom?.name || "planning du jour"}` : "Journée silencieuse"
         : current.mode === "silence" ? "Silence"
           : current.mode === "manuel" ? "Manuel" : "Normal";
-      return `<div><dt>${sectionNames[index]}</dt><dd>${escapeHtml(label)}</dd></div>`;
-    }).join("")}`;
+      const expiry = Number(current.expiresAt) > 0
+        ? `<small>Jusqu’au ${escapeHtml(new Date(Number(current.expiresAt) * 1000).toLocaleString("fr-FR"))}</small>`
+        : "";
+      return `<div><dt>${sectionNames[index]}</dt><dd>${escapeHtml(label)}${expiry}</dd></div>`;
+    }).join("")}
+    ${data.nextBell?.available
+      ? `<div class="next-bell"><dt>Prochaine sonnerie</dt><dd>${escapeHtml(data.nextBell.label)} · ${escapeHtml(sectionNames[Number(data.nextBell.section)] || "Institution")}<small>${escapeHtml(new Date(data.nextBell.localDateTime).toLocaleString("fr-FR"))}</small></dd></div>`
+      : `<div class="next-bell"><dt>Prochaine sonnerie</dt><dd>${data.rtc ? "Aucune prévue" : "RTC indisponible"}</dd></div>`}`;
   await loadRtc();
 }
 
@@ -515,10 +554,19 @@ async function loadRtc() {
     : "Aucun réglage RTC effectué depuis le démarrage.";
 }
 
+function renderJournal() {
+  const filter = $("#journalFilter").value.trim().toLocaleLowerCase("fr");
+  const filtered = journalEntries.filter((entry) =>
+    entry.toLocaleLowerCase("fr").includes(filter));
+  $("#journalEntries").innerHTML = filtered.map((entry) =>
+    `<div>${escapeHtml(entry)}</div>`).join("") ||
+      `<p class="empty-state">${filter ? "Aucune entrée ne correspond à ce filtre." : "Le journal est vide."}</p>`;
+}
+
 async function loadJournal() {
   const data = await api("/api/journal");
-  $("#journalEntries").innerHTML = data.entries.map((entry) =>
-    `<div>${escapeHtml(entry)}</div>`).join("");
+  journalEntries = data.entries || [];
+  renderJournal();
 }
 
 document.querySelectorAll(".tab").forEach((tab) => tab.addEventListener("click", () => {
@@ -535,7 +583,10 @@ $("#scheduleModeGroups").addEventListener("input", (event) => {
   const section = Number(event.target.dataset.section);
   const mode = scheduleData.scheduleModes.find((item) =>
     item.section === section && item.id === event.target.dataset.modeId);
-  if (mode) mode.name = event.target.value;
+  if (mode) {
+    mode.name = event.target.value;
+    markUnsaved();
+  }
 });
 
 $("#scheduleModeGroups").addEventListener("change", (event) => {
@@ -554,6 +605,7 @@ $("#scheduleModeGroups").addEventListener("change", (event) => {
     else scheduleData.dayModes.push({
       section, weekday, modeId: event.target.value
     });
+    markUnsaved();
     return;
   }
   const row = event.target.closest("[data-event-index]");
@@ -574,6 +626,7 @@ $("#scheduleModeGroups").addEventListener("change", (event) => {
       ? Number(bell.days || 0) | (1 << day)
       : Number(bell.days || 0) & ~(1 << day);
   }
+  markUnsaved();
 });
 
 $("#exceptionList").addEventListener("change", (event) => {
@@ -591,6 +644,7 @@ $("#exceptionList").addEventListener("change", (event) => {
     exception.silent = event.target.checked;
     renderExceptions();
   } else if (field === "modeId") exception.modeId = event.target.value;
+  markUnsaved();
 });
 
 $("#scheduleModeGroups").addEventListener("click", (event) => {
@@ -604,6 +658,7 @@ $("#scheduleModeGroups").addEventListener("click", (event) => {
   else if (button.dataset.action === "remove-event") {
     const row = button.closest("[data-event-index]");
     planning.events.splice(Number(row.dataset.eventIndex), 1);
+    markUnsaved();
     renderModesEditor();
   }
 });
@@ -618,6 +673,7 @@ $("#addException").addEventListener("click", () => {
   planning.exceptions.push({
     enabled: true, section: 255, date, modeId: "normal", silent: true
   });
+  markUnsaved();
   renderExceptions();
 });
 
@@ -626,11 +682,69 @@ $("#exceptionList").addEventListener("click", (event) => {
   if (!button) return;
   const row = button.closest("[data-exception-index]");
   planning.exceptions.splice(Number(row.dataset.exceptionIndex), 1);
+  markUnsaved();
   renderExceptions();
 });
 
 $("#saveScheduleModes").addEventListener("click", () =>
   saveSchedule("/api/modes-horaires", "Modes horaires enregistrés."));
+
+$("#exportPlanning").addEventListener("click", () => {
+  const planningExport = {
+    events: planning.events,
+    exceptions: planning.exceptions,
+    scheduleModes: scheduleData.scheduleModes,
+    dayModes: scheduleData.dayModes
+  };
+  const blob = new Blob([JSON.stringify(planningExport, null, 2)], {
+    type: "application/json"
+  });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = "planning-sonneries.json";
+  link.click();
+  URL.revokeObjectURL(url);
+});
+
+$("#importPlanning").addEventListener("change", async (event) => {
+  const file = event.target.files[0];
+  event.target.value = "";
+  if (!file) return;
+  try {
+    const text = await file.text();
+    if (new TextEncoder().encode(text).length > 32768) {
+      throw new Error("Le fichier dépasse la limite de 32 Ko.");
+    }
+    const imported = JSON.parse(text);
+    if (!Array.isArray(imported.events) ||
+        !Array.isArray(imported.exceptions) ||
+        !Array.isArray(imported.scheduleModes) ||
+        !Array.isArray(imported.dayModes) ||
+        imported.events.length > 96 ||
+        imported.exceptions.length > 24 ||
+        imported.scheduleModes.length > 24) {
+      throw new Error("Le JSON ne correspond pas au format du planning ou dépasse les quotas.");
+    }
+    planning = {
+      events: imported.events,
+      exceptions: imported.exceptions
+    };
+    scheduleData = {
+      scheduleModes: imported.scheduleModes,
+      dayModes: imported.dayModes
+    };
+    hasUnsavedChanges = true;
+    renderModesEditor();
+    updateModeChoices();
+    toast("Planning importé. Vérifiez-le puis enregistrez pour l’appliquer.");
+  } catch (error) {
+    toast(`Import impossible : ${error.message}`);
+  }
+});
+
+$("#importPlanningButton").addEventListener("click", () =>
+  $("#importPlanning").click());
 
 $("#modeForm").addEventListener("submit", async (event) => {
   event.preventDefault();
@@ -682,12 +796,45 @@ $("#customModeSelectors").addEventListener("change", (event) => {
 });
 $("#testBell").addEventListener("click", async () => {
   try {
-    await api("/api/test", { method: "POST", body: "{}" });
-    toast("Test lancé en simulation.");
+    const result = await api("/api/test", { method: "POST", body: "{}" });
+    toast(result.started ? "Test lancé en simulation, sans relais."
+      : "Test non lancé : vérifiez le mode Silence ou une sonnerie en cours.");
   } catch (error) {
     toast(error.message);
   }
 });
+
+$("#manualBellScope").addEventListener("change", () => {
+  $("#manualBellSectionChoices").hidden =
+    Number($("#manualBellScope").value) !== 0;
+});
+
+$("#manualBellForm").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const selectedScope = Number($("#manualBellScope").value);
+  const scope = selectedScope === 0
+    ? [...document.querySelectorAll(".manual-bell-section-choice:checked")]
+      .reduce((mask, input) => mask | (1 << Number(input.value)), 0)
+    : selectedScope;
+  if (scope < 1 || scope > 7) {
+    toast("Sélectionnez au moins une institution.");
+    return;
+  }
+  try {
+    await api("/api/sonnerie-manuelle", {
+      method: "POST",
+      body: JSON.stringify({
+        scope,
+        pattern: $("#manualBellPattern").value
+      })
+    });
+    toast("Sonnerie manuelle déclenchée.");
+  } catch (error) {
+    toast(error.message);
+  }
+});
+
+$("#journalFilter").addEventListener("input", renderJournal);
 
 $("#syncRtc").addEventListener("click", async () => {
   $("#rtcError").textContent = "";
