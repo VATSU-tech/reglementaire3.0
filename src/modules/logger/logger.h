@@ -10,4 +10,5 @@ void modeChange(const char* mode, const char* source, uint8_t sectionMask);
 void add(const char* category, const char* message);
 size_t count();
 bool read(size_t index, char* output, size_t capacity);
+void clear();
 }  // namespace Logger

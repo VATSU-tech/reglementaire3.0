@@ -17,6 +17,7 @@ SemaphoreHandle_t loggerMutex = nullptr;
 
 void appendEntry(const char* category, const char* message) {
   if (loggerMutex == nullptr) loggerMutex = xSemaphoreCreateMutex();
+  if (loggerMutex == nullptr) return;
   char stamp[24] = "RTC?";
   if (RtcClock::isAvailable()) {
     const DateTime now = RtcClock::now();
@@ -55,15 +56,35 @@ void add(const char* category, const char* message) {
   appendEntry(category, message);
 }
 
-size_t count() { return usedEntries; }
+size_t count() {
+  if (loggerMutex == nullptr) return 0;
+  xSemaphoreTake(loggerMutex, portMAX_DELAY);
+  const size_t count = usedEntries;
+  xSemaphoreGive(loggerMutex);
+  return count;
+}
 
 bool read(size_t index, char* output, size_t capacity) {
-  if (index >= usedEntries) return false;
-  size_t ringIndex =
-      usedEntries < entryCount ? index : (nextEntry + index) % entryCount;
+  if (loggerMutex == nullptr || output == nullptr || capacity == 0) {
+    return false;
+  }
   xSemaphoreTake(loggerMutex, portMAX_DELAY);
+  if (index >= usedEntries) {
+    xSemaphoreGive(loggerMutex);
+    return false;
+  }
+  const size_t ringIndex =
+      usedEntries < entryCount ? index : (nextEntry + index) % entryCount;
   strlcpy(output, entries[ringIndex], capacity);
   xSemaphoreGive(loggerMutex);
   return true;
+}
+
+void clear() {
+  if (loggerMutex == nullptr) return;
+  xSemaphoreTake(loggerMutex, portMAX_DELAY);
+  nextEntry = 0;
+  usedEntries = 0;
+  xSemaphoreGive(loggerMutex);
 }
 }  // namespace Logger
