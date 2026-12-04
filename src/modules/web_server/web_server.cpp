@@ -60,6 +60,79 @@ void effectiveModes(const Schedule::Snapshot& plan,
   }
 }
 
+uint8_t dayMask(uint8_t rtcWeekday) {
+  return static_cast<uint8_t>(1U << ((rtcWeekday + 6U) % 7U));
+}
+
+bool eventMatchesDate(const Schedule::Snapshot& plan,
+                      const Schedule::Event& event,
+                      const DateTime& candidate) {
+  const Schedule::SectionMode& mode = plan.modes[event.section];
+  const bool expired =
+      mode.expiresAt != 0 && candidate.unixtime() >= mode.expiresAt;
+  const bool automatic = mode.mode == Schedule::Mode::Normal || expired;
+  char date[11];
+  snprintf(date, sizeof(date), "%04d-%02d-%02d",
+           candidate.year(), candidate.month(), candidate.day());
+  const Schedule::Exception* exception = nullptr;
+  for (uint8_t index = 0; index < plan.exceptionCount; ++index) {
+    const Schedule::Exception& item = plan.exceptions[index];
+    if (item.enabled && strcmp(item.date, date) == 0 &&
+        (item.section == event.section ||
+         item.section == Schedule::allSections)) {
+      exception = &item;
+      break;
+    }
+  }
+  const bool exceptionApplies = automatic && exception != nullptr;
+  if (!exceptionApplies &&
+      (event.daysMask & dayMask(candidate.dayOfTheWeek())) == 0) {
+    return false;
+  }
+  if (exceptionApplies && exception->silent) return false;
+  if (!expired && (mode.mode == Schedule::Mode::Silence ||
+                   mode.mode == Schedule::Mode::Manual)) {
+    return false;
+  }
+  const char* activeMode = exceptionApplies
+      ? exception->modeId
+      : mode.mode == Schedule::Mode::Custom && !expired
+          ? mode.modeId
+          : Schedule::modeForDay(plan, event.section,
+                                 candidate.dayOfTheWeek());
+  return strcmp(activeMode, event.modeId) == 0;
+}
+
+bool findNextBell(const Schedule::Snapshot& plan, const DateTime& now,
+                  uint8_t& section, char* label, size_t labelCapacity,
+                  DateTime& nextTime) {
+  bool found = false;
+  uint32_t earliest = UINT32_MAX;
+  const DateTime midnight(now.year(), now.month(), now.day(), 0, 0, 0);
+  for (uint8_t index = 0; index < plan.eventCount; ++index) {
+    const Schedule::Event& event = plan.events[index];
+    if (!event.enabled || event.section >= Schedule::sectionCount) continue;
+    const uint8_t hour =
+        static_cast<uint8_t>((event.time[0] - '0') * 10 + event.time[1] - '0');
+    const uint8_t minute =
+        static_cast<uint8_t>((event.time[3] - '0') * 10 + event.time[4] - '0');
+    for (uint8_t offset = 0; offset < 8; ++offset) {
+      const DateTime candidate = midnight + TimeSpan(offset, hour, minute, 0);
+      if (candidate.unixtime() <= now.unixtime() ||
+          candidate.unixtime() >= earliest ||
+          !eventMatchesDate(plan, event, candidate)) {
+        continue;
+      }
+      found = true;
+      earliest = candidate.unixtime();
+      nextTime = candidate;
+      section = event.section;
+      strlcpy(label, event.label, labelCapacity);
+    }
+  }
+  return found;
+}
+
 std::unique_ptr<Schedule::Snapshot> getSnapshotForRequest(
     AsyncWebServerRequest* request) {
   std::unique_ptr<Schedule::Snapshot> snapshot(
@@ -341,6 +414,24 @@ void configureApi() {
       modes.add(Schedule::modeName(sectionModes[index].mode));
       modeIds.add(sectionModes[index].modeId);
       expiresAt.add(sectionModes[index].expiresAt);
+    }
+    JsonObject nextBell = document.createNestedObject("nextBell");
+    nextBell["available"] = false;
+    if (RtcClock::isAvailable()) {
+      uint8_t nextSection = 0;
+      char nextLabel[Schedule::labelLength] = {};
+      DateTime nextTime;
+      if (findNextBell(*plan, RtcClock::now(), nextSection, nextLabel,
+                       sizeof(nextLabel), nextTime)) {
+        char localText[20];
+        snprintf(localText, sizeof(localText), "%04d-%02d-%02dT%02d:%02d",
+                 nextTime.year(), nextTime.month(), nextTime.day(),
+                 nextTime.hour(), nextTime.minute());
+        nextBell["available"] = true;
+        nextBell["section"] = nextSection;
+        nextBell["label"] = nextLabel;
+        nextBell["localDateTime"] = localText;
+      }
     }
     sendJson(request, document);
   });
@@ -688,14 +779,64 @@ void configureApi() {
                     "{\"ok\":false,\"error\":\"Authentification requise\"}");
       return;
     }
-    BellEngine::setSimulation(true);
-    bool started = BellEngine::requestManual(7);
-    BellEngine::setSimulation(false);
+    const bool started = BellEngine::requestManual(
+        7, Schedule::BellPattern::Short, "web", true);
     JsonDocument document;
     document["started"] = started;
     document["simulation"] = true;
     sendJson(request, document);
   });
+
+  auto* manualBellHandler = new AsyncCallbackJsonWebHandler(
+      "/api/sonnerie-manuelle",
+      [](AsyncWebServerRequest* request, JsonVariant& input) {
+        if (!authenticated(request)) {
+          request->send(401, "application/json",
+                        "{\"ok\":false,\"error\":\"Authentification requise\"}");
+          return;
+        }
+        const JsonVariantConst scopeValue = input["scope"];
+        const JsonVariantConst patternValue = input["pattern"];
+        if (!scopeValue.is<uint16_t>() || !patternValue.is<const char*>()) {
+          request->send(400, "application/json",
+                        "{\"ok\":false,\"error\":\"Portee ou motif invalide\"}");
+          return;
+        }
+        const uint16_t requestedScope = scopeValue.as<uint16_t>();
+        if (requestedScope < 1 || requestedScope > 7) {
+          request->send(400, "application/json",
+                        "{\"ok\":false,\"error\":\"Portee invalide (1 a 7)\"}");
+          return;
+        }
+        const char* patternName = patternValue.as<const char*>();
+        Schedule::BellPattern pattern;
+        if (strcmp(patternName, "courte") == 0) {
+          pattern = Schedule::BellPattern::Short;
+        } else if (strcmp(patternName, "longue") == 0) {
+          pattern = Schedule::BellPattern::Long;
+        } else if (strcmp(patternName, "double") == 0) {
+          pattern = Schedule::BellPattern::Double;
+        } else {
+          request->send(400, "application/json",
+                        "{\"ok\":false,\"error\":\"Motif invalide\"}");
+          return;
+        }
+        const bool started = BellEngine::requestManual(
+            static_cast<uint8_t>(requestedScope), pattern, "web", false);
+        if (!started) {
+          request->send(
+              409, "application/json",
+              "{\"ok\":false,\"error\":\"Sonnerie non déclenchée : vérifiez le mode Silence, une sonnerie en cours ou le délai de sécurité.\"}");
+          return;
+        }
+        JsonDocument output;
+        output["ok"] = true;
+        output["started"] = true;
+        sendJson(request, output);
+      });
+  manualBellHandler->setMethod(HTTP_POST);
+  manualBellHandler->setMaxContentLength(256);
+  server.addHandler(manualBellHandler);
 
   server.on("/api/journal", HTTP_GET, [](AsyncWebServerRequest* request) {
     if (!authenticated(request)) {
