@@ -4,8 +4,10 @@
 #include <AsyncJson.h>
 #include <ESPAsyncWebServer.h>
 #include <LittleFS.h>
+#include <cstring>
 #include <memory>
 #include <new>
+#include <stdio.h>
 
 #include "../auth/auth.h"
 #include "../bell_engine/bell_engine.h"
@@ -17,6 +19,46 @@
 
 namespace {
 AsyncWebServer server(80);
+
+void effectiveModes(const Schedule::Snapshot& plan,
+                    Schedule::SectionMode output[Schedule::sectionCount]) {
+  for (uint8_t section = 0; section < Schedule::sectionCount; ++section) {
+    output[section] = plan.modes[section];
+  }
+  if (!RtcClock::isAvailable()) return;
+  const DateTime now = RtcClock::now();
+  char date[11];
+  snprintf(date, sizeof(date), "%04d-%02d-%02d",
+           now.year(), now.month(), now.day());
+  for (uint8_t section = 0; section < Schedule::sectionCount; ++section) {
+    Schedule::SectionMode& mode = output[section];
+    if (mode.expiresAt != 0 && now.unixtime() >= mode.expiresAt) {
+      mode.mode = Schedule::Mode::Normal;
+      mode.expiresAt = 0;
+    }
+    if (mode.mode == Schedule::Mode::Normal) {
+      const Schedule::Exception* dateException = nullptr;
+      for (uint8_t index = 0; index < plan.exceptionCount; ++index) {
+        const Schedule::Exception& exception = plan.exceptions[index];
+        if (exception.enabled && strcmp(exception.date, date) == 0 &&
+            (exception.section == section ||
+             exception.section == Schedule::allSections)) {
+          dateException = &exception;
+          break;
+        }
+      }
+      if (dateException != nullptr) {
+        strlcpy(mode.modeId,
+                dateException->silent ? "" : dateException->modeId,
+                sizeof(mode.modeId));
+      } else {
+        strlcpy(mode.modeId,
+                Schedule::modeForDay(plan, section, now.dayOfTheWeek()),
+                sizeof(mode.modeId));
+      }
+    }
+  }
+}
 
 std::unique_ptr<Schedule::Snapshot> getSnapshotForRequest(
     AsyncWebServerRequest* request) {
@@ -92,6 +134,13 @@ bool applyScheduleDocument(JsonVariantConst document,
     for (JsonObjectConst item : exceptions) {
       Schedule::Exception& exception = candidate.exceptions[index++];
       exception.enabled = item["enabled"] | false;
+      const uint16_t section = item["section"] | Schedule::allSections;
+      if (section != Schedule::allSections &&
+          section >= Schedule::sectionCount) {
+        validation = Schedule::Validation::InvalidSection;
+        return false;
+      }
+      exception.section = static_cast<uint8_t>(section);
       exception.silent = item["silent"] | false;
       if (!copyJsonText(item["date"], exception.date, sizeof(exception.date)) ||
           !copyJsonText(item["modeId"], exception.modeId,
@@ -282,10 +331,16 @@ void configureApi() {
     document["rtc"] = RtcClock::isAvailable();
     document["rtcLowBattery"] = RtcClock::hasLowBattery();
     JsonArray modes = document.createNestedArray("modes");
+    std::unique_ptr<Schedule::Snapshot> plan = getSnapshotForRequest(request);
+    if (!plan) return;
     Schedule::SectionMode sectionModes[Schedule::sectionCount] = {};
-    Schedule::getModes(sectionModes);
+    effectiveModes(*plan, sectionModes);
+    JsonArray modeIds = document.createNestedArray("modeIds");
+    JsonArray expiresAt = document.createNestedArray("expiresAt");
     for (uint8_t index = 0; index < Schedule::sectionCount; ++index) {
       modes.add(Schedule::modeName(sectionModes[index].mode));
+      modeIds.add(sectionModes[index].modeId);
+      expiresAt.add(sectionModes[index].expiresAt);
     }
     sendJson(request, document);
   });
@@ -401,6 +456,7 @@ void configureApi() {
       const Schedule::Exception& source = plan->exceptions[index];
       JsonObject item = exceptions.createNestedObject();
       item["enabled"] = source.enabled;
+      item["section"] = source.section;
       item["date"] = source.date;
       item["modeId"] = source.modeId;
       item["silent"] = source.silent;
@@ -413,7 +469,7 @@ void configureApi() {
         saveScheduleRequest(request, document);
       });
   planningHandler->setMethod(HTTP_POST);
-  planningHandler->setMaxContentLength(16384);
+  planningHandler->setMaxContentLength(32768);
   server.addHandler(planningHandler);
 
   server.on("/api/modes-horaires", HTTP_GET, [](AsyncWebServerRequest* request) {
@@ -449,7 +505,7 @@ void configureApi() {
         saveScheduleRequest(request, document);
       });
   scheduleModesHandler->setMethod(HTTP_POST);
-  scheduleModesHandler->setMaxContentLength(16384);
+  scheduleModesHandler->setMaxContentLength(32768);
   server.addHandler(scheduleModesHandler);
 
   server.on("/api/mode", HTTP_GET, [](AsyncWebServerRequest* request) {
@@ -461,12 +517,14 @@ void configureApi() {
     std::unique_ptr<Schedule::Snapshot> plan = getSnapshotForRequest(request);
     if (!plan) return;
     JsonDocument document;
+    Schedule::SectionMode effective[Schedule::sectionCount] = {};
+    effectiveModes(*plan, effective);
     JsonArray modes = document.createNestedArray("modes");
     for (uint8_t index = 0; index < Schedule::sectionCount; ++index) {
       JsonObject item = modes.createNestedObject();
-      item["mode"] = Schedule::modeName(plan->modes[index].mode);
-      item["modeId"] = plan->modes[index].modeId;
-      item["expiresAt"] = plan->modes[index].expiresAt;
+      item["mode"] = Schedule::modeName(effective[index].mode);
+      item["modeId"] = effective[index].modeId;
+      item["expiresAt"] = effective[index].expiresAt;
     }
     sendJson(request, document);
   });
@@ -484,17 +542,106 @@ void configureApi() {
                               "{\"ok\":false,\"error\":\"Mode invalide\"}");
                 return;
               }
-              uint8_t scope = input["scope"] | 7;
+              const uint16_t scopeValue = input["scope"] | 7;
+              if (scopeValue == 0 || scopeValue > 7) {
+                request->send(400, "application/json",
+                              "{\"ok\":false,\"error\":\"Portee invalide\"}");
+                return;
+              }
+              const uint8_t scope = static_cast<uint8_t>(scopeValue);
               const char* modeId = input["modeId"] | "normal";
               uint32_t expiresAt = input["expiresAt"] | 0UL;
+              const char* duration = input["duration"] | "";
+              const bool limitedDuration =
+                  strcmp(duration, "today") == 0 ||
+                  strcmp(duration, "week") == 0;
+              if (duration[0] != '\0' &&
+                  !limitedDuration && strcmp(duration, "manual") != 0) {
+                request->send(400, "application/json",
+                              "{\"ok\":false,\"error\":\"Duree invalide\"}");
+                return;
+              }
+              if (limitedDuration && !RtcClock::isAvailable()) {
+                request->send(503, "application/json",
+                              "{\"ok\":false,\"error\":\"RTC indisponible: choisissez jusqu'a annulation\"}");
+                return;
+              }
+              if (limitedDuration) {
+                const DateTime now = RtcClock::now();
+                const DateTime target = strcmp(duration, "week") == 0
+                    ? now + TimeSpan(7, 0, 0, 0)
+                    : now;
+                expiresAt = DateTime(target.year(), target.month(),
+                                     target.day(), 23, 59, 59)
+                                .unixtime() + 1U;
+              } else if (strcmp(duration, "manual") == 0 ||
+                         !RtcClock::isAvailable()) {
+                expiresAt = 0;
+              }
               std::unique_ptr<Schedule::Snapshot> plan =
                   getSnapshotForRequest(request);
               if (!plan) return;
+              char selectedModeIds[Schedule::sectionCount]
+                                  [Schedule::modeIdLength] = {};
+              for (uint8_t section = 0; section < Schedule::sectionCount;
+                   ++section) {
+                strlcpy(selectedModeIds[section], modeId,
+                        sizeof(selectedModeIds[section]));
+              }
+              JsonArrayConst sectionModes =
+                  input["modeIds"].as<JsonArrayConst>();
+              if (!sectionModes.isNull()) {
+                bool provided[Schedule::sectionCount] = {};
+                if (sectionModes.size() > Schedule::sectionCount) {
+                  request->send(400, "application/json",
+                                "{\"ok\":false,\"error\":\"Liste des modes invalide\"}");
+                  return;
+                }
+                for (JsonObjectConst item : sectionModes) {
+                  const uint16_t sectionValue =
+                      item["section"] | Schedule::sectionCount;
+                  const char* selectedId = item["modeId"] | "";
+                  if (sectionValue >= Schedule::sectionCount ||
+                      (scope & (1U << sectionValue)) == 0 ||
+                      provided[sectionValue] ||
+                      strlen(selectedId) >=
+                          sizeof(selectedModeIds[sectionValue])) {
+                    request->send(400, "application/json",
+                                  "{\"ok\":false,\"error\":\"Liste des modes invalide\"}");
+                    return;
+                  }
+                  const uint8_t section =
+                      static_cast<uint8_t>(sectionValue);
+                  provided[section] = true;
+                  strlcpy(selectedModeIds[section], selectedId,
+                          sizeof(selectedModeIds[section]));
+                }
+              }
+              if (mode == Schedule::Mode::Custom) {
+                for (uint8_t section = 0; section < Schedule::sectionCount;
+                     ++section) {
+                  if ((scope & (1U << section)) != 0 &&
+                      !Schedule::scheduleModeExists(
+                          *plan, section, selectedModeIds[section])) {
+                    request->send(400, "application/json",
+                                  "{\"ok\":false,\"error\":\"Mode horaire absent pour une institution selectionnee\"}");
+                    return;
+                  }
+                }
+              }
               for (uint8_t section = 0; section < Schedule::sectionCount; ++section) {
                 if ((scope & (1U << section)) == 0) continue;
                 plan->modes[section].mode = mode;
                 plan->modes[section].expiresAt = expiresAt;
-                strlcpy(plan->modes[section].modeId, modeId,
+                const char* activeModeId =
+                    mode == Schedule::Mode::Normal
+                        ? Schedule::modeForDay(
+                              *plan, section,
+                              RtcClock::isAvailable()
+                                  ? RtcClock::now().dayOfTheWeek()
+                                  : 1)
+                        : selectedModeIds[section];
+                strlcpy(plan->modes[section].modeId, activeModeId,
                         sizeof(plan->modes[section].modeId));
               }
               Schedule::Validation validation;
@@ -505,10 +652,23 @@ void configureApi() {
                 sendJson(request, output, 400);
                 return;
               }
-              Logger::modeChange(
-                  mode == Schedule::Mode::Custom ? modeId
-                                                 : Schedule::modeName(mode),
-                  "web", scope);
+              const char* appliedLabel = Schedule::modeName(mode);
+              if (mode == Schedule::Mode::Custom) {
+                for (uint8_t section = 0;
+                     section < Schedule::sectionCount; ++section) {
+                  if ((scope & (1U << section)) == 0) continue;
+                  for (uint8_t index = 0; index < plan->modeCount; ++index) {
+                    if (plan->scheduleModes[index].section == section &&
+                        strcmp(plan->scheduleModes[index].id,
+                               selectedModeIds[section]) == 0) {
+                      appliedLabel = plan->scheduleModes[index].name;
+                      break;
+                    }
+                  }
+                  break;
+                }
+              }
+              Logger::modeChange(appliedLabel, "web", scope);
               if (!Storage::save(*plan)) {
                 request->send(500, "application/json",
                               "{\"ok\":false,\"error\":\"Sauvegarde impossible\"}");
