@@ -66,10 +66,18 @@
           <p class="section-name">Personnalisation par institution</p>
           <h2>Modes horaires</h2>
         </div>
-        <button id="saveScheduleModes" class="primary" type="button">Enregistrer les modes</button>
+        <button id="saveScheduleModes" class="primary" type="button">Enregistrer modes et calendrier</button>
       </div>
       <p class="form-help">Créez et personnalisez ici les modes horaires. Dans l’onglet Modes, vous pourrez ensuite choisir le mode à activer pour chaque institution.</p>
       <div id="scheduleModeGroups" class="schedule-mode-groups"></div>
+      <section class="exceptions-panel">
+        <div class="toolbar">
+          <div><p class="section-name">Calendrier</p><h3>Exceptions et jours silencieux</h3></div>
+          <button id="addException" class="secondary" type="button">Ajouter une exception</button>
+        </div>
+        <p class="form-help">En mode Auto, une exception remplace le mode horaire hebdomadaire pour la date indiquée, ou désactive les sonneries ce jour-là.</p>
+        <div id="exceptionList" class="exception-list"></div>
+      </section>
     </section>
 
     <section id="modes" class="view">
@@ -86,23 +94,32 @@
             <option value="1">Maternelle</option>
             <option value="2">Primaire</option>
             <option value="4">Secondaire</option>
+            <option value="0">Plusieurs institutions…</option>
             <option value="7">Toute l'école</option>
           </select>
         </label>
+        <fieldset id="modeSectionChoices" class="mode-section-choices" hidden>
+          <legend>Institutions concernées</legend>
+          <label><input class="mode-section-choice" type="checkbox" value="0"> Maternelle</label>
+          <label><input class="mode-section-choice" type="checkbox" value="1"> Primaire</label>
+          <label><input class="mode-section-choice" type="checkbox" value="2"> Secondaire</label>
+        </fieldset>
         <label>Mode
           <select id="modeValue">
-            <option value="normal">Normal</option>
-            <option value="custom">Mode personnalisé</option>
+            <option value="normal">Auto (selon le jour)</option>
+            <option value="custom">Mode horaire configuré</option>
             <option value="silence">Silence</option>
             <option value="manuel">Manuel</option>
           </select>
         </label>
-        <label id="customModeField">Mode horaire personnalisé
-          <select id="customModeId"></select>
-        </label>
+        <div id="customModeField" class="custom-mode-fields" hidden>
+          <p>Choisissez le mode horaire de chaque institution sélectionnée.</p>
+          <div id="customModeSelectors"></div>
+        </div>
         <label>Durée
           <select id="modeDuration">
             <option value="today">Aujourd'hui</option>
+            <option value="week">7 jours</option>
             <option value="manual">Jusqu'à annulation</option>
           </select>
         </label>

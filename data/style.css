@@ -120,6 +120,29 @@ input, select { width: 100%; min-height: 42px; border: 1px solid var(--line);
 .form-grid { display: grid; grid-template-columns: repeat(4, minmax(140px, 1fr)) auto;
   align-items: end; gap: 12px; background: white; border: 1px solid var(--line);
   border-radius: var(--radius); padding: 18px; }
+.mode-section-choices { display: flex; flex-wrap: wrap; gap: 10px 18px;
+  min-width: 0; margin: 0; padding: 10px 12px; border: 1px solid var(--line);
+  border-radius: 8px; }
+.mode-section-choices legend { padding: 0 4px; color: var(--muted);
+  font-size: 12px; font-weight: 700; }
+.mode-section-choices label { display: flex; align-items: center; gap: 6px;
+  white-space: nowrap; }
+.mode-section-choices input { width: 18px; min-height: 18px; }
+.custom-mode-fields { display: grid; gap: 8px; }
+.custom-mode-fields p { margin: 0; color: var(--muted); font-size: 12px; }
+#customModeSelectors { display: grid; gap: 8px; }
+#customModeSelectors label { display: grid; gap: 5px; color: var(--muted);
+  font-size: 12px; font-weight: 700; }
+.exceptions-panel { margin-top: 20px; padding: 18px; background: white;
+  border: 1px solid var(--line); border-radius: var(--radius); }
+.exceptions-panel h3 { margin: 0; font-size: 20px; }
+.exception-list { display: grid; gap: 10px; }
+.exception-row { display: grid; grid-template-columns: 76px 160px minmax(150px, 1fr)
+  minmax(150px, 1fr) minmax(160px, 1.2fr) auto; align-items: end; gap: 10px;
+  padding: 12px; border: 1px solid var(--line); border-radius: 10px; }
+.exception-row > label:not(.event-enabled) { display: grid; gap: 6px;
+  color: var(--muted); font-size: 12px; font-weight: 700; }
+.exception-row .event-enabled { min-height: 42px; }
 .state-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; margin: 0; }
 .state-grid div { background: white; border: 1px solid var(--line); border-radius: var(--radius);
   padding: 16px; }
@@ -156,6 +179,8 @@ input, select { width: 100%; min-height: 42px; border: 1px solid var(--line);
   .mode-select-row label { grid-column: 1 / -1; }
   .weekday-assignments { grid-template-columns: repeat(2, 1fr); }
   .form-grid { grid-template-columns: 1fr; }
+  .exception-row { grid-template-columns: 1fr 1fr; }
+  .exception-row .event-enabled { grid-column: auto; }
   .state-grid { grid-template-columns: 1fr; }
   .rtc-panel { grid-template-columns: 1fr; }
   .rtc-form { grid-template-columns: 1fr; }

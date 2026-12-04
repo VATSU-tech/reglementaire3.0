@@ -7,6 +7,7 @@ let token = sessionStorage.getItem("authToken") || "";
 let planning = { events: [], exceptions: [] };
 let scheduleData = { scheduleModes: [], dayModes: [] };
 let activeModes = [];
+const selectedModeBySection = {};
 const editingModeId = ["", "", ""];
 
 function setAuthenticated(visible) {
@@ -181,6 +182,50 @@ function renderModesEditor() {
       </button>`;
     container.append(group);
   });
+  renderExceptions();
+}
+
+function exceptionModesForSection(section) {
+  let modes = modesForSection(section);
+  if (section === 255) {
+    modes = modes.filter((mode) =>
+      sectionNames.every((_, index) =>
+        modesForSection(index).some((candidate) => candidate.id === mode.id)));
+  }
+  return modes;
+}
+
+function exceptionModeOptions(section, selectedId) {
+  return exceptionModesForSection(section).map((mode) =>
+    `<option value="${escapeHtml(mode.id)}" ${mode.id === selectedId ? "selected" : ""}>${escapeHtml(mode.name)}</option>`
+  ).join("");
+}
+
+function renderExceptions() {
+  const container = $("#exceptionList");
+  if (!container) return;
+  container.innerHTML = planning.exceptions.map((exception, index) => {
+    const section = Number(exception.section ?? 255);
+    return `<article class="exception-row" data-exception-index="${index}">
+      <label class="event-enabled"><input data-exception-field="enabled" type="checkbox" ${exception.enabled ? "checked" : ""}> Actif</label>
+      <label>Date<input data-exception-field="date" type="date" value="${escapeHtml(exception.date || "")}" required></label>
+      <label>Institution
+        <select data-exception-field="section">
+          <option value="255" ${section === 255 ? "selected" : ""}>Toute l'école</option>
+          ${sectionNames.map((name, value) =>
+            `<option value="${value}" ${section === value ? "selected" : ""}>${name}</option>`
+          ).join("")}
+        </select>
+      </label>
+      <label class="event-enabled"><input data-exception-field="silent" type="checkbox" ${exception.silent ? "checked" : ""}> Journée silencieuse</label>
+      <label class="exception-mode" ${exception.silent ? "hidden" : ""}>Mode horaire
+        <select data-exception-field="modeId">
+          ${exceptionModeOptions(section, exception.modeId)}
+        </select>
+      </label>
+      <button class="remove" data-action="remove-exception" type="button">Supprimer</button>
+    </article>`;
+  }).join("") || `<p class="empty-state">Aucune exception configurée.</p>`;
 }
 
 function makeModeId(section, name) {
@@ -220,8 +265,8 @@ function duplicateMode(section) {
   const copy = { section, id: makeModeId(section, name), name };
   const sourceEvents = planning.events.filter((event) =>
     Number(event.section) === section && event.modeId === source.id);
-  if (planning.events.length + sourceEvents.length > 48) {
-    toast("La limite de 48 sonneries serait dépassée.");
+  if (planning.events.length + sourceEvents.length > 96) {
+    toast("La limite de 96 sonneries serait dépassée.");
     return;
   }
   scheduleData.scheduleModes.push(copy);
@@ -256,8 +301,8 @@ function deleteMode(section) {
 function addEvent(section) {
   const mode = currentEditingMode(section);
   if (!mode) return;
-  if (planning.events.length >= 48) {
-    toast("La limite de 48 sonneries est atteinte.");
+  if (planning.events.length >= 96) {
+    toast("La limite de 96 sonneries est atteinte.");
     return;
   }
   planning.events.push({
@@ -267,33 +312,47 @@ function addEvent(section) {
   renderModesEditor();
 }
 
-function updateModeChoices() {
+function selectedModeSections() {
   const scope = Number($("#modeScope").value);
-  const sections = sectionNames.map((_, index) => index)
-    .filter((index) => (scope & (1 << index)) !== 0);
-  const select = $("#customModeId");
-  const previous = select.value;
-  select.replaceChildren();
-  if (sections.length === 0) return;
-  const firstSection = sections[0];
-  const commonModes = modesForSection(firstSection).filter((mode) =>
-    sections.every((section) =>
-      modesForSection(section).some((candidate) => candidate.id === mode.id)));
-  commonModes.forEach((mode) => {
-    const option = document.createElement("option");
-    option.value = mode.id;
-    option.textContent = mode.name;
-    select.append(option);
-  });
-  const firstActive = activeModes[firstSection];
-  if (commonModes.some((mode) => mode.id === previous)) {
-    select.value = previous;
-  } else if (firstActive?.mode === "custom" &&
-             commonModes.some((mode) => mode.id === firstActive.modeId)) {
-    select.value = firstActive.modeId;
+  if (scope === 0) {
+    return [...document.querySelectorAll(".mode-section-choice:checked")]
+      .map((input) => Number(input.value));
   }
-  if (sections.length === 1 && firstActive) {
-    $("#modeValue").value = firstActive.mode;
+  return sectionNames.map((_, index) => index)
+    .filter((index) => (scope & (1 << index)) !== 0);
+}
+
+function updateModeChoices() {
+  const isMultiple = Number($("#modeScope").value) === 0;
+  $("#modeSectionChoices").hidden = !isMultiple;
+  const sections = selectedModeSections();
+  const fields = $("#customModeSelectors");
+  fields.replaceChildren();
+  for (const section of sections) {
+    const label = document.createElement("label");
+    label.textContent = sectionNames[section];
+    const select = document.createElement("select");
+    select.dataset.modeSection = String(section);
+    const modes = modesForSection(section);
+    modes.forEach((mode) => {
+      const option = document.createElement("option");
+      option.value = mode.id;
+      option.textContent = mode.name;
+      select.append(option);
+    });
+    const current = activeModes[section];
+    const preferred = selectedModeBySection[section] ||
+      (current?.mode === "custom" ? current.modeId : "");
+    if (modes.some((mode) => mode.id === preferred)) select.value = preferred;
+    if (modes.length === 0) {
+      const option = document.createElement("option");
+      option.textContent = "Aucun mode configuré";
+      option.value = "";
+      select.append(option);
+      select.disabled = true;
+    }
+    label.append(select);
+    fields.append(label);
   }
   $("#customModeField").hidden = $("#modeValue").value !== "custom";
 }
@@ -330,6 +389,28 @@ async function saveSchedule(path, successMessage) {
       return;
     }
     event.label = (event.label || "").trim() || `Sonnerie ${event.time}`;
+  }
+  for (const exception of planning.exceptions) {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(exception.date || "")) {
+      toast("Vérifiez la date de chaque exception.");
+      return;
+    }
+    const dateParts = exception.date.split("-").map(Number);
+    const parsedDate = new Date(Date.UTC(dateParts[0], dateParts[1] - 1, dateParts[2]));
+    if (parsedDate.getUTCFullYear() !== dateParts[0] ||
+        parsedDate.getUTCMonth() !== dateParts[1] - 1 ||
+        parsedDate.getUTCDate() !== dateParts[2]) {
+      toast("Une exception contient une date invalide.");
+      return;
+    }
+    if (exception.enabled && !exception.silent) {
+      const validMode = exceptionModesForSection(Number(exception.section))
+        .some((mode) => mode.id === exception.modeId);
+      if (!validMode) {
+        toast("Choisissez un mode horaire valide pour chaque institution ciblée par l’exception.");
+        return;
+      }
+    }
   }
   try {
     await api(path, {
@@ -393,7 +474,9 @@ async function loadStatus() {
       const current = activeModes[index] || {};
       const custom = scheduleData.scheduleModes.find((item) =>
         item.section === index && item.id === current.modeId);
-      const label = current.mode === "custom" ? custom?.name || "Mode personnalisé"
+      const label = current.mode === "custom" ? custom?.name || "Mode horaire"
+        : current.mode === "normal" ? current.modeId
+          ? `Auto · ${custom?.name || "planning du jour"}` : "Journée silencieuse"
         : current.mode === "silence" ? "Silence"
           : current.mode === "manuel" ? "Manuel" : "Normal";
       return `<div><dt>${sectionNames[index]}</dt><dd>${escapeHtml(label)}</dd></div>`;
@@ -493,6 +576,23 @@ $("#scheduleModeGroups").addEventListener("change", (event) => {
   }
 });
 
+$("#exceptionList").addEventListener("change", (event) => {
+  const row = event.target.closest("[data-exception-index]");
+  if (!row) return;
+  const exception = planning.exceptions[Number(row.dataset.exceptionIndex)];
+  const field = event.target.dataset.exceptionField;
+  if (field === "enabled") exception.enabled = event.target.checked;
+  else if (field === "date") exception.date = event.target.value;
+  else if (field === "section") {
+    exception.section = Number(event.target.value);
+    exception.modeId = exceptionModesForSection(exception.section)[0]?.id || "";
+    renderExceptions();
+  } else if (field === "silent") {
+    exception.silent = event.target.checked;
+    renderExceptions();
+  } else if (field === "modeId") exception.modeId = event.target.value;
+});
+
 $("#scheduleModeGroups").addEventListener("click", (event) => {
   const button = event.target.closest("[data-action]");
   if (!button) return;
@@ -508,35 +608,77 @@ $("#scheduleModeGroups").addEventListener("click", (event) => {
   }
 });
 
+$("#addException").addEventListener("click", () => {
+  if (planning.exceptions.length >= 24) {
+    toast("La limite de 24 exceptions est atteinte.");
+    return;
+  }
+  const today = new Date();
+  const date = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, "0")}-${String(today.getDate()).padStart(2, "0")}`;
+  planning.exceptions.push({
+    enabled: true, section: 255, date, modeId: "normal", silent: true
+  });
+  renderExceptions();
+});
+
+$("#exceptionList").addEventListener("click", (event) => {
+  const button = event.target.closest('[data-action="remove-exception"]');
+  if (!button) return;
+  const row = button.closest("[data-exception-index]");
+  planning.exceptions.splice(Number(row.dataset.exceptionIndex), 1);
+  renderExceptions();
+});
+
 $("#saveScheduleModes").addEventListener("click", () =>
   saveSchedule("/api/modes-horaires", "Modes horaires enregistrés."));
 
 $("#modeForm").addEventListener("submit", async (event) => {
   event.preventDefault();
-  const now = new Date();
-  let expiresAt = 0;
-  if ($("#modeDuration").value === "today") {
-    expiresAt = Math.floor(now.getTime() / 1000) + 86400;
+  const sections = selectedModeSections();
+  if (sections.length === 0) {
+    toast("Sélectionnez au moins une institution.");
+    return;
+  }
+  const scope = sections.reduce((mask, section) => mask | (1 << section), 0);
+  const modeIds = [];
+  if ($("#modeValue").value === "custom") {
+    for (const select of $("#customModeSelectors").querySelectorAll("select")) {
+      const section = Number(select.dataset.modeSection);
+      if (!select.value) {
+        toast(`Aucun mode horaire n'est configuré pour ${sectionNames[section]}.`);
+        return;
+      }
+      selectedModeBySection[section] = select.value;
+      modeIds.push({ section, modeId: select.value });
+    }
   }
   try {
     await api("/api/mode", {
       method: "POST",
       body: JSON.stringify({
-        scope: Number($("#modeScope").value),
+        scope,
         mode: $("#modeValue").value,
-        modeId: $("#customModeId").value || "normal",
-        expiresAt
+        modeId: modeIds[0]?.modeId || "normal",
+        modeIds,
+        duration: $("#modeDuration").value
       })
     });
     activeModes = (await api("/api/mode")).modes || [];
+    await loadStatus();
     toast("Mode appliqué.");
   } catch (error) {
     toast(error.message);
   }
 });
 $("#modeScope").addEventListener("change", updateModeChoices);
+document.querySelectorAll(".mode-section-choice").forEach((input) =>
+  input.addEventListener("change", updateModeChoices));
 $("#modeValue").addEventListener("change", () => {
-  $("#customModeField").hidden = $("#modeValue").value !== "custom";
+  updateModeChoices();
+});
+$("#customModeSelectors").addEventListener("change", (event) => {
+  const select = event.target.closest("[data-mode-section]");
+  if (select) selectedModeBySection[Number(select.dataset.modeSection)] = select.value;
 });
 $("#testBell").addEventListener("click", async () => {
   try {
