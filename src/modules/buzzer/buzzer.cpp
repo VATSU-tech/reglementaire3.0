@@ -1,6 +1,8 @@
 #include "buzzer.h"
 
 #include <Arduino.h>
+#include <freertos/FreeRTOS.h>
+#include <freertos/semphr.h>
 
 #include "../../../config/pins.h"
 
@@ -15,15 +17,19 @@ uint8_t stepCount = 0;
 uint8_t stepIndex = 0;
 uint32_t stepStarted = 0;
 bool playing = false;
+SemaphoreHandle_t buzzerMutex = nullptr;
 }  // namespace
 
 namespace Buzzer {
 void begin() {
+  buzzerMutex = xSemaphoreCreateMutex();
   pinMode(Pins::buzzer, OUTPUT);
   digitalWrite(Pins::buzzer, LOW);
 }
 
 void play(Pattern pattern) {
+  if (buzzerMutex == nullptr) return;
+  xSemaphoreTake(buzzerMutex, portMAX_DELAY);
   stepCount = 0;
   stepIndex = 0;
   switch (pattern) {
@@ -60,15 +66,22 @@ void play(Pattern pattern) {
   } else {
     noTone(Pins::buzzer);
   }
+  xSemaphoreGive(buzzerMutex);
 }
 
 void update(uint32_t now) {
-  if (!playing || now - stepStarted < steps[stepIndex].duration) return;
+  if (buzzerMutex == nullptr) return;
+  xSemaphoreTake(buzzerMutex, portMAX_DELAY);
+  if (!playing || now - stepStarted < steps[stepIndex].duration) {
+    xSemaphoreGive(buzzerMutex);
+    return;
+  }
   stepStarted = now;
   ++stepIndex;
   if (stepIndex >= stepCount) {
     playing = false;
     noTone(Pins::buzzer);
+    xSemaphoreGive(buzzerMutex);
     return;
   }
   if (steps[stepIndex].frequency == 0) {
@@ -76,5 +89,6 @@ void update(uint32_t now) {
   } else {
     tone(Pins::buzzer, steps[stepIndex].frequency);
   }
+  xSemaphoreGive(buzzerMutex);
 }
 }  // namespace Buzzer
