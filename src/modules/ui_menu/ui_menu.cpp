@@ -448,9 +448,8 @@ void update() {
         if (menuIndex == 0) beginScope(State::ModeChoice);
         else if (menuIndex == 1) beginScope(State::Manual);
         else if (menuIndex == 2) {
-          BellEngine::setSimulation(true);
-          BellEngine::requestManual(7);
-          BellEngine::setSimulation(false);
+          BellEngine::requestManual(7, Schedule::BellPattern::Short,
+                                    "bouton", true);
           Buzzer::play(Buzzer::Pattern::BellDouble);
           state = State::Test;
         } else if (menuIndex == 3) {
