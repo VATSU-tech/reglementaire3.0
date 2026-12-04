@@ -10,7 +10,7 @@
 namespace {
 constexpr char primaryPath[] = "/planning.json";
 constexpr char backupPath[] = "/planning.bak";
-constexpr size_t jsonCapacity = 16384;
+constexpr size_t jsonCapacity = 32768;
 bool filesystemReady = false;
 
 void addLegacyScheduleMode(Schedule::Snapshot& snapshot, uint8_t section,
@@ -95,6 +95,7 @@ bool readFile(const char* path, Schedule::Snapshot& snapshot) {
   for (JsonObjectConst item : exceptions) {
     Schedule::Exception& exception = snapshot.exceptions[index++];
     exception.enabled = item["enabled"] | false;
+    exception.section = item["section"] | Schedule::allSections;
     exception.silent = item["silent"] | false;
     const char* date = item["date"] | "";
     const char* modeId = item["modeId"] | item["profile"] | "normal";
@@ -181,6 +182,11 @@ bool begin() {
 
 bool load(Schedule::Snapshot& snapshot) {
   if (!filesystemReady) return false;
+  if (!LittleFS.exists(primaryPath) && !LittleFS.exists(backupPath)) {
+    Schedule::getSnapshot(snapshot);
+    Schedule::Validation validation;
+    return Schedule::replaceSchedule(snapshot, validation);
+  }
   if (readFile(primaryPath, snapshot)) return true;
   return readFile(backupPath, snapshot);
 }
@@ -205,6 +211,7 @@ bool save(const Schedule::Snapshot& snapshot) {
     const Schedule::Exception& exception = snapshot.exceptions[index];
     JsonObject item = exceptions.createNestedObject();
     item["enabled"] = exception.enabled;
+    item["section"] = exception.section;
     item["date"] = exception.date;
     item["modeId"] = exception.modeId;
     item["silent"] = exception.silent;
