@@ -9,6 +9,10 @@ let scheduleData = { scheduleModes: [], dayModes: [] };
 let activeModes = [];
 let journalEntries = [];
 let hasUnsavedChanges = false;
+let forcedPasswordChange = false;
+let statusRefreshTimer = 0;
+let statusRefreshBusy = false;
+let lastStatusError = "";
 const selectedModeBySection = {};
 const editingModeId = ["", "", ""];
 
@@ -19,6 +23,8 @@ function setAuthenticated(visible) {
 }
 
 function showLogin(message = "") {
+  stopStatusRefresh();
+  forcedPasswordChange = false;
   setAuthenticated(false);
   $("#loginForm").hidden = false;
   $("#changePasswordForm").hidden = true;
@@ -63,6 +69,45 @@ function markUnsaved() {
   updateEditorMeta();
 }
 
+function isRecord(value) {
+  return value !== null && typeof value === "object" && !Array.isArray(value);
+}
+
+function isIntegerInRange(value, minimum, maximum) {
+  return Number.isInteger(value) && value >= minimum && value <= maximum;
+}
+
+function validateImportedPlanning(value) {
+  if (!isRecord(value) || !Array.isArray(value.events) ||
+      !Array.isArray(value.exceptions) || !Array.isArray(value.scheduleModes) ||
+      !Array.isArray(value.dayModes) || value.events.length > 96 ||
+      value.exceptions.length > 24 || value.scheduleModes.length > 24 ||
+      value.dayModes.length > 21) {
+    return false;
+  }
+  const validEvents = value.events.every((item) =>
+    isRecord(item) && typeof item.enabled === "boolean" &&
+    isIntegerInRange(item.section, 0, 2) &&
+    isIntegerInRange(item.days, 0, 127) &&
+    typeof item.time === "string" &&
+    (item.label === undefined || typeof item.label === "string") &&
+    typeof item.modeId === "string" &&
+    (item.pattern === undefined || isIntegerInRange(item.pattern, 0, 2)));
+  const validExceptions = value.exceptions.every((item) =>
+    isRecord(item) && typeof item.enabled === "boolean" &&
+    (item.section === 255 || isIntegerInRange(item.section, 0, 2)) &&
+    typeof item.date === "string" && typeof item.modeId === "string" &&
+    typeof item.silent === "boolean");
+  const validModes = value.scheduleModes.every((item) =>
+    isRecord(item) && isIntegerInRange(item.section, 0, 2) &&
+    typeof item.id === "string" && typeof item.name === "string");
+  const validDayModes = value.dayModes.every((item) =>
+    isRecord(item) && isIntegerInRange(item.section, 0, 2) &&
+    isIntegerInRange(item.weekday, 0, 6) &&
+    typeof item.modeId === "string");
+  return validEvents && validExceptions && validModes && validDayModes;
+}
+
 function headers() {
   const result = { "Content-Type": "application/json" };
   if (token) result["X-Auth-Token"] = token;
@@ -73,7 +118,7 @@ async function api(path, options = {}) {
   const response = await fetch(path, { ...options, headers: headers() });
   const data = await response.json().catch(() => ({}));
   if (response.status === 401 && path !== "/api/auth/login" &&
-      path !== "/api/auth/change-password") {
+      !(path === "/api/auth/change-password" && forcedPasswordChange)) {
     token = "";
     sessionStorage.removeItem("authToken");
     showLogin("Votre session a expiré. Connectez-vous de nouveau.");
@@ -97,6 +142,22 @@ function escapeHtml(value) {
   return String(value).replace(/[&<>"']/g, (character) => ({
     "&": "&amp;", "<": "&lt;", ">": "&gt;", "\"": "&quot;", "'": "&#39;"
   })[character]);
+}
+
+function formatRtcLocalEpoch(epoch) {
+  return new Date(Number(epoch) * 1000).toLocaleString("fr-FR", {
+    timeZone: "UTC"
+  });
+}
+
+function formatRtcLocalDateTime(value) {
+  const match = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::(\d{2}))?$/.exec(value || "");
+  if (!match) return "Heure indisponible";
+  const localAsUtc = new Date(Date.UTC(
+    Number(match[1]), Number(match[2]) - 1, Number(match[3]),
+    Number(match[4]), Number(match[5]), Number(match[6] || 0)
+  ));
+  return localAsUtc.toLocaleString("fr-FR", { timeZone: "UTC" });
 }
 
 function modesForSection(section) {
@@ -322,6 +383,9 @@ function deleteMode(section) {
     toast("Ce mode est encore utilisé. Réaffectez ses sonneries, ses jours, exceptions et son mode actif avant suppression.");
     return;
   }
+  if (!window.confirm(`Supprimer le mode « ${mode.name} » de ${sectionNames[section]} ?`)) {
+    return;
+  }
   scheduleData.scheduleModes = scheduleData.scheduleModes.filter((item) => item !== mode);
   editingModeId[section] = modesForSection(section)[0]?.id || "";
   markUnsaved();
@@ -404,8 +468,8 @@ async function loadPlanning() {
 
 async function saveSchedule(path, successMessage) {
   for (const mode of scheduleData.scheduleModes) {
-    mode.name = mode.name.trim();
-    if (!mode.name || Array.from(mode.name).length > 24 ||
+    const name = mode.name.trim();
+    if (!name || Array.from(name).length > 24 ||
         !mode.id || mode.id.length > 19) {
       toast("Chaque mode doit avoir un nom valide de 1 à 24 caractères.");
       return;
@@ -420,7 +484,6 @@ async function saveSchedule(path, successMessage) {
       toast("Un nom de sonnerie dépasse 24 caractères.");
       return;
     }
-    event.label = (event.label || "").trim() || `Sonnerie ${event.time}`;
   }
   for (const exception of planning.exceptions) {
     if (!/^\d{4}-\d{2}-\d{2}$/.test(exception.date || "")) {
@@ -444,14 +507,27 @@ async function saveSchedule(path, successMessage) {
       }
     }
   }
+  const payload = {
+    ...planning,
+    events: planning.events.map((event) => ({
+      ...event,
+      label: (event.label || "").trim() || `Sonnerie ${event.time}`
+    })),
+    scheduleModes: scheduleData.scheduleModes.map((mode) => ({
+      ...mode,
+      name: mode.name.trim()
+    })),
+    dayModes: scheduleData.dayModes
+  };
+  const serialized = JSON.stringify(payload);
+  if (new TextEncoder().encode(serialized).length >= 32768) {
+    toast("Le planning dépasse la limite de 32 Ko. Réduisez son contenu avant l’enregistrement.");
+    return;
+  }
   try {
     await api(path, {
       method: "POST",
-      body: JSON.stringify({
-        ...planning,
-        scheduleModes: scheduleData.scheduleModes,
-        dayModes: scheduleData.dayModes
-      })
+      body: serialized
     });
     await loadPlanning();
     toast(successMessage);
@@ -491,36 +567,94 @@ async function checkAuthentication() {
   }
 }
 
+function modeLabelForSection(mode, section) {
+  const custom = scheduleData.scheduleModes.find((item) =>
+    item.section === section && item.id === mode.modeId);
+  if (mode.mode === "custom") return custom?.name || "Mode horaire";
+  if (mode.mode === "normal") {
+    return mode.modeId ? `Auto · ${custom?.name || "planning du jour"}` : "Journée silencieuse";
+  }
+  if (mode.mode === "silence") return "Silence";
+  if (mode.mode === "manuel") return "Manuel";
+  return "Mode inconnu";
+}
+
+function renderActiveModes() {
+  $("#modeActiveGrid").innerHTML = activeModes.map((mode, section) => {
+    const expiry = Number(mode.expiresAt) > 0
+      ? `<small>Jusqu’au ${escapeHtml(formatRtcLocalEpoch(mode.expiresAt))}</small>`
+      : "";
+    return `<div class="active-mode-card"><span>${sectionNames[section]}</span><strong>${escapeHtml(modeLabelForSection(mode, section))}</strong>${expiry}</div>`;
+  }).join("");
+}
+
 async function loadStatus() {
   const [data, active] = await Promise.all([
     api("/api/etat"),
     api("/api/mode")
   ]);
   activeModes = active.modes || [];
+  if ($("#modes").classList.contains("active")) {
+    activeModes.forEach((mode, section) => {
+      if (mode.mode === "custom" && modesForSection(section).some((item) =>
+        item.id === mode.modeId)) {
+        selectedModeBySection[section] = mode.modeId;
+      }
+    });
+    updateModeChoices();
+  }
+  renderActiveModes();
   $("#rtcStatus").textContent = data.rtc ? "RTC connecté" : "RTC absent";
   $("#rtcBatteryWarning").hidden = !data.rtcLowBattery;
   $("#stateGrid").innerHTML = `
     <div><dt>Adresse IP</dt><dd>${escapeHtml(data.ip)}</dd></div>
-    <div><dt>Connexion</dt><dd>${data.connected ? "Connecté" : "Point d'accès"}</dd></div>
+    <div><dt>Connexion réseau</dt><dd>${data.apMode ? "Point d’accès" : data.connected ? "Connecté" : "Déconnecté"}</dd></div>
     <div><dt>RTC</dt><dd>${data.rtc ? "Disponible" : "Absent"}</dd></div>
-    ${data.modes.map((mode, index) => {
-      const current = activeModes[index] || {};
-      const custom = scheduleData.scheduleModes.find((item) =>
-        item.section === index && item.id === current.modeId);
-      const label = current.mode === "custom" ? custom?.name || "Mode horaire"
-        : current.mode === "normal" ? current.modeId
-          ? `Auto · ${custom?.name || "planning du jour"}` : "Journée silencieuse"
-        : current.mode === "silence" ? "Silence"
-          : current.mode === "manuel" ? "Manuel" : "Normal";
+    ${activeModes.map((current, index) => {
       const expiry = Number(current.expiresAt) > 0
-        ? `<small>Jusqu’au ${escapeHtml(new Date(Number(current.expiresAt) * 1000).toLocaleString("fr-FR"))}</small>`
+        ? `<small>Jusqu’au ${escapeHtml(formatRtcLocalEpoch(current.expiresAt))}</small>`
         : "";
-      return `<div><dt>${sectionNames[index]}</dt><dd>${escapeHtml(label)}${expiry}</dd></div>`;
+      return `<div><dt>${sectionNames[index]}</dt><dd>${escapeHtml(modeLabelForSection(current, index))}${expiry}</dd></div>`;
     }).join("")}
     ${data.nextBell?.available
-      ? `<div class="next-bell"><dt>Prochaine sonnerie</dt><dd>${escapeHtml(data.nextBell.label)} · ${escapeHtml(sectionNames[Number(data.nextBell.section)] || "Institution")}<small>${escapeHtml(new Date(data.nextBell.localDateTime).toLocaleString("fr-FR"))}</small></dd></div>`
+      ? `<div class="next-bell"><dt>Prochaine sonnerie</dt><dd>${escapeHtml(data.nextBell.label)} · ${escapeHtml(sectionNames[Number(data.nextBell.section)] || "Institution")}<small>${escapeHtml(formatRtcLocalDateTime(data.nextBell.localDateTime))}</small></dd></div>`
       : `<div class="next-bell"><dt>Prochaine sonnerie</dt><dd>${data.rtc ? "Aucune prévue" : "RTC indisponible"}</dd></div>`}`;
   await loadRtc();
+}
+
+function stopStatusRefresh() {
+  if (statusRefreshTimer) clearInterval(statusRefreshTimer);
+  statusRefreshTimer = 0;
+}
+
+function refreshStatusSafely() {
+  if (statusRefreshBusy) return;
+  statusRefreshBusy = true;
+  loadStatus()
+    .then(() => { lastStatusError = ""; })
+    .catch((error) => {
+      if (lastStatusError !== error.message) {
+        toast(`État non actualisé : ${error.message}`);
+      }
+      lastStatusError = error.message;
+    })
+    .finally(() => { statusRefreshBusy = false; });
+}
+
+function startStatusRefresh() {
+  stopStatusRefresh();
+  refreshStatusSafely();
+  statusRefreshTimer = setInterval(refreshStatusSafely, 15000);
+}
+
+async function loadNetworkSettings() {
+  const config = await api("/api/network/config");
+  $("#wifiSsid").value = config.ssid || "";
+  $("#wifiPassword").value = "";
+  $("#wifiStatus").textContent = config.apMode
+    ? "Le point d’accès de secours est actif."
+    : config.connected ? "Connecté au réseau Wi-Fi."
+      : "Wi-Fi non connecté.";
 }
 
 async function loadRtc() {
@@ -569,24 +703,51 @@ async function loadJournal() {
   renderJournal();
 }
 
+function downloadTextFile(filename, contents, type) {
+  const url = URL.createObjectURL(new Blob([contents], { type }));
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = filename;
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+function journalColumns(entry) {
+  const parts = entry.split("|");
+  return [parts.shift() || "", parts.shift() || "", parts.join("|")];
+}
+
+function csvCell(value) {
+  return `"${String(value).replace(/"/g, '""')}"`;
+}
+
 document.querySelectorAll(".tab").forEach((tab) => tab.addEventListener("click", () => {
+  stopStatusRefresh();
   document.querySelectorAll(".tab, .view").forEach((element) => element.classList.remove("active"));
   tab.classList.add("active");
   document.getElementById(tab.dataset.view).classList.add("active");
-  if (tab.dataset.view === "etat") loadStatus().catch((error) => toast(error.message));
+  if (tab.dataset.view === "etat") startStatusRefresh();
+  if (tab.dataset.view === "modes") refreshStatusSafely();
   if (tab.dataset.view === "journal") loadJournal().catch((error) => toast(error.message));
+  if (tab.dataset.view === "settings") {
+    loadNetworkSettings().catch((error) => toast(error.message));
+  }
   if (tab.dataset.view === "scheduleModes") renderModesEditor();
 }));
 
 $("#scheduleModeGroups").addEventListener("input", (event) => {
-  if (event.target.dataset.action !== "rename-mode") return;
-  const section = Number(event.target.dataset.section);
-  const mode = scheduleData.scheduleModes.find((item) =>
-    item.section === section && item.id === event.target.dataset.modeId);
-  if (mode) {
-    mode.name = event.target.value;
-    markUnsaved();
+  if (event.target.dataset.action === "rename-mode") {
+    const section = Number(event.target.dataset.section);
+    const mode = scheduleData.scheduleModes.find((item) =>
+      item.section === section && item.id === event.target.dataset.modeId);
+    if (mode) {
+      mode.name = event.target.value;
+      markUnsaved();
+    }
+    return;
   }
+  if (!event.target.dataset.field) return;
+  markUnsaved();
 });
 
 $("#scheduleModeGroups").addEventListener("change", (event) => {
@@ -696,15 +857,12 @@ $("#exportPlanning").addEventListener("click", () => {
     scheduleModes: scheduleData.scheduleModes,
     dayModes: scheduleData.dayModes
   };
-  const blob = new Blob([JSON.stringify(planningExport, null, 2)], {
-    type: "application/json"
-  });
-  const url = URL.createObjectURL(blob);
-  const link = document.createElement("a");
-  link.href = url;
-  link.download = "planning-sonneries.json";
-  link.click();
-  URL.revokeObjectURL(url);
+  const serialized = JSON.stringify(planningExport);
+  if (new TextEncoder().encode(serialized).length >= 32768) {
+    toast("Le planning dépasse la limite de 32 Ko et ne peut pas être exporté.");
+    return;
+  }
+  downloadTextFile("planning-sonneries.json", serialized, "application/json");
 });
 
 $("#importPlanning").addEventListener("change", async (event) => {
@@ -713,18 +871,15 @@ $("#importPlanning").addEventListener("change", async (event) => {
   if (!file) return;
   try {
     const text = await file.text();
-    if (new TextEncoder().encode(text).length > 32768) {
+    if (new TextEncoder().encode(text).length >= 32768) {
       throw new Error("Le fichier dépasse la limite de 32 Ko.");
     }
     const imported = JSON.parse(text);
-    if (!Array.isArray(imported.events) ||
-        !Array.isArray(imported.exceptions) ||
-        !Array.isArray(imported.scheduleModes) ||
-        !Array.isArray(imported.dayModes) ||
-        imported.events.length > 96 ||
-        imported.exceptions.length > 24 ||
-        imported.scheduleModes.length > 24) {
+    if (!validateImportedPlanning(imported)) {
       throw new Error("Le JSON ne correspond pas au format du planning ou dépasse les quotas.");
+    }
+    if (!window.confirm("L’import remplacera le planning actuellement affiché. Continuer ?")) {
+      return;
     }
     planning = {
       events: imported.events,
@@ -777,7 +932,6 @@ $("#modeForm").addEventListener("submit", async (event) => {
         duration: $("#modeDuration").value
       })
     });
-    activeModes = (await api("/api/mode")).modes || [];
     await loadStatus();
     toast("Mode appliqué.");
   } catch (error) {
@@ -879,6 +1033,137 @@ $("#manualRtcForm").addEventListener("submit", async (event) => {
 $("#refreshJournal").addEventListener("click", () =>
   loadJournal().catch((error) => toast(error.message)));
 
+$("#exportJournalTxt").addEventListener("click", () => {
+  downloadTextFile("journal-sonneries.txt", journalEntries.join("\r\n"),
+    "text/plain;charset=utf-8");
+});
+
+$("#exportJournalCsv").addEventListener("click", () => {
+  const rows = [["Horodatage", "Catégorie", "Détail"],
+    ...journalEntries.map(journalColumns)];
+  const csv = `\uFEFF${rows.map((row) => row.map(csvCell).join(";")).join("\r\n")}`;
+  downloadTextFile("journal-sonneries.csv", csv, "text/csv;charset=utf-8");
+});
+
+$("#clearJournal").addEventListener("click", async () => {
+  if (!window.confirm("Effacer toutes les entrées du journal en mémoire ? Cette action est irréversible.")) {
+    return;
+  }
+  try {
+    await api("/api/journal/effacer", {
+      method: "POST",
+      body: "{}"
+    });
+    journalEntries = [];
+    renderJournal();
+    toast("Journal effacé.");
+  } catch (error) {
+    toast(error.message);
+  }
+});
+
+$("#wifiForm").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  $("#wifiSettingsError").textContent = "";
+  const button = event.currentTarget.querySelector('button[type="submit"]');
+  button.disabled = true;
+  try {
+    await api("/api/network/config", {
+      method: "POST",
+      body: JSON.stringify({
+        ssid: $("#wifiSsid").value,
+        password: $("#wifiPassword").value
+      })
+    });
+    $("#wifiPassword").value = "";
+    $("#wifiStatus").textContent = "Identifiants enregistrés. Redémarrage de l’ESP32 en cours.";
+    toast("Wi-Fi enregistré. L’appareil redémarre.");
+  } catch (error) {
+    $("#wifiSettingsError").textContent = error.message;
+  } finally {
+    button.disabled = false;
+  }
+});
+
+$("#settingsPasswordForm").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const form = event.currentTarget;
+  $("#settingsPasswordError").textContent = "";
+  if ($("#settingsNewPassword").value !== $("#settingsConfirmPassword").value) {
+    $("#settingsPasswordError").textContent = "Les deux nouveaux mots de passe ne correspondent pas.";
+    return;
+  }
+  const button = form.querySelector('button[type="submit"]');
+  button.disabled = true;
+  try {
+    const result = await api("/api/auth/change-password", {
+      method: "POST",
+      body: JSON.stringify({
+        currentPassword: $("#settingsCurrentPassword").value,
+        newPassword: $("#settingsNewPassword").value
+      })
+    });
+    token = result.token;
+    sessionStorage.setItem("authToken", token);
+    form.reset();
+    toast("Mot de passe Web modifié.");
+  } catch (error) {
+    $("#settingsPasswordError").textContent = error.message;
+  } finally {
+    button.disabled = false;
+  }
+});
+
+$("#menuPinForm").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const form = event.currentTarget;
+  $("#menuPinError").textContent = "";
+  const button = form.querySelector('button[type="submit"]');
+  button.disabled = true;
+  try {
+    await api("/api/menu/pin", {
+      method: "POST",
+      body: JSON.stringify({ pin: $("#menuPin").value })
+    });
+    form.reset();
+    toast("Code PIN du boîtier modifié.");
+  } catch (error) {
+    $("#menuPinError").textContent = error.message;
+  } finally {
+    button.disabled = false;
+  }
+});
+
+$("#emergencyForm").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const form = event.currentTarget;
+  $("#emergencyError").textContent = "";
+  if ($("#emergencyPhrase").value !== "URGENCE") {
+    $("#emergencyError").textContent = "Saisissez exactement URGENCE pour continuer.";
+    return;
+  }
+  if (!window.confirm("Confirmez une dernière fois l’activation immédiate des trois relais ?")) {
+    return;
+  }
+  const button = form.querySelector('button[type="submit"]');
+  button.disabled = true;
+  try {
+    await api("/api/urgence", {
+      method: "POST",
+      body: JSON.stringify({
+        confirmation: "URGENCE",
+        secondConfirmation: true
+      })
+    });
+    form.reset();
+    toast("Alerte d’urgence déclenchée et inscrite au journal.");
+  } catch (error) {
+    $("#emergencyError").textContent = error.message;
+  } finally {
+    button.disabled = false;
+  }
+});
+
 $("#loginForm").addEventListener("submit", async (event) => {
   event.preventDefault();
   $("#loginError").textContent = "";
@@ -888,6 +1173,7 @@ $("#loginForm").addEventListener("submit", async (event) => {
     });
     token = result.token;
     sessionStorage.setItem("authToken", token);
+    forcedPasswordChange = Boolean(result.forcedChange);
     if (result.forcedChange) {
       $("#currentPassword").value = $("#loginPassword").value;
       showPasswordChange();
@@ -914,6 +1200,7 @@ $("#changePasswordForm").addEventListener("submit", async (event) => {
     });
     token = result.token;
     sessionStorage.setItem("authToken", token);
+    forcedPasswordChange = false;
     toast("Mot de passe modifié.");
     await enterApplication();
   } catch (error) {
@@ -930,6 +1217,12 @@ $("#logout").addEventListener("click", async () => {
   token = "";
   sessionStorage.removeItem("authToken");
   showLogin("Vous êtes déconnecté.");
+});
+
+window.addEventListener("beforeunload", (event) => {
+  if (!hasUnsavedChanges) return;
+  event.preventDefault();
+  event.returnValue = "";
 });
 
 checkAuthentication();

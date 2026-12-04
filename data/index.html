@@ -58,6 +58,7 @@
       <button class="tab" data-view="modes">Modes</button>
       <button class="tab" data-view="etat">État</button>
       <button class="tab" data-view="journal">Journal</button>
+      <button class="tab" data-view="settings">Paramètres</button>
     </nav>
 
     <section id="scheduleModes" class="view active">
@@ -97,6 +98,7 @@
         </div>
         <button id="testBell" class="secondary">Test sans relais</button>
       </div>
+      <div id="modeActiveGrid" class="active-mode-grid" aria-live="polite"></div>
       <form id="modeForm" class="form-grid">
         <label>Portée
           <select id="modeScope">
@@ -199,12 +201,78 @@
     <section id="journal" class="view">
       <div class="toolbar">
         <div><p class="section-name">Historique</p><h2>Journal</h2></div>
-        <button id="refreshJournal" class="secondary">Actualiser</button>
+        <div class="journal-actions">
+          <button id="exportJournalTxt" class="secondary" type="button">Exporter TXT</button>
+          <button id="exportJournalCsv" class="secondary" type="button">Exporter CSV</button>
+          <button id="clearJournal" class="remove" type="button">Effacer</button>
+          <button id="refreshJournal" class="secondary" type="button">Actualiser</button>
+        </div>
       </div>
       <label class="journal-filter">Filtrer le journal
         <input id="journalFilter" type="search" placeholder="Mode, sonnerie, source…">
       </label>
       <div id="journalEntries" class="journal"></div>
+    </section>
+
+    <section id="settings" class="view">
+      <div class="toolbar">
+        <div><h2>Paramètres de l’appareil</h2></div>
+      </div>
+      <section class="settings-panel">
+        <h3>Connexion Wi-Fi</h3>
+        <p>Les identifiants sont enregistrés dans l’ESP32. Après l’enregistrement, l’appareil redémarre pour se reconnecter; si le réseau échoue, le point d’accès de secours revient.</p>
+        <p id="wifiStatus" class="rtc-detail" aria-live="polite"></p>
+        <form id="wifiForm" class="settings-form">
+          <label>Nom du réseau (SSID)
+            <input id="wifiSsid" type="text" maxlength="32" autocomplete="off" required>
+          </label>
+          <label>Mot de passe Wi-Fi
+            <input id="wifiPassword" type="password" maxlength="63" autocomplete="new-password">
+          </label>
+          <p class="form-help">Un mot de passe vide configure un réseau ouvert. Le mot de passe enregistré n’est jamais renvoyé par l’API.</p>
+          <button class="primary" type="submit">Enregistrer le Wi-Fi</button>
+        </form>
+        <p id="wifiSettingsError" class="auth-error" role="alert"></p>
+      </section>
+      <section class="settings-panel">
+        <h3>Mot de passe Web</h3>
+        <form id="settingsPasswordForm" class="settings-form">
+          <label>Mot de passe actuel
+            <input id="settingsCurrentPassword" type="password" autocomplete="current-password" maxlength="64" required>
+          </label>
+          <label>Nouveau mot de passe (8 à 64 caractères)
+            <input id="settingsNewPassword" type="password" autocomplete="new-password" minlength="8" maxlength="64" required>
+          </label>
+          <label>Confirmer le nouveau mot de passe
+            <input id="settingsConfirmPassword" type="password" autocomplete="new-password" minlength="8" maxlength="64" required>
+          </label>
+          <button class="primary" type="submit">Modifier le mot de passe</button>
+        </form>
+        <p id="settingsPasswordError" class="auth-error" role="alert"></p>
+      </section>
+      <section class="settings-panel">
+        <h3>Code PIN du boîtier</h3>
+        <form id="menuPinForm" class="settings-form">
+          <label>Nouveau code à quatre chiffres
+            <input id="menuPin" type="password" inputmode="numeric" pattern="[0-9]{4}"
+                   minlength="4" maxlength="4" autocomplete="new-password" required>
+          </label>
+          <button class="primary" type="submit">Enregistrer le code PIN</button>
+        </form>
+        <p id="menuPinError" class="auth-error" role="alert"></p>
+      </section>
+      <section class="settings-panel emergency-panel">
+        <h3>Sonnerie d’urgence</h3>
+        <p>Active tous les relais et le motif d’urgence pendant trois secondes. Cette action est inscrite au journal.</p>
+        <form id="emergencyForm" class="settings-form">
+          <label>Tapez URGENCE pour confirmer
+            <input id="emergencyPhrase" type="text" pattern="URGENCE" maxlength="7"
+                   autocomplete="off" required>
+          </label>
+          <button class="danger-button" type="submit">Préparer l’alerte d’urgence</button>
+        </form>
+        <p id="emergencyError" class="auth-error" role="alert"></p>
+      </section>
     </section>
   </main>
   <div id="toast" role="status" aria-live="polite"></div>
