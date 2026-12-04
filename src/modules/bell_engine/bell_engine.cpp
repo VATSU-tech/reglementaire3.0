@@ -2,6 +2,7 @@
 
 #include <RTClib.h>
 #include <cstring>
+#include <stdio.h>
 
 #include "../buzzer/buzzer.h"
 #include "../relays/relays.h"
@@ -54,15 +55,32 @@ const char* activeScheduleMode(const Schedule::Snapshot& plan,
   const Schedule::SectionMode& mode = plan.modes[section];
   if (mode.mode == Schedule::Mode::Silence ||
       mode.mode == Schedule::Mode::Manual) return nullptr;
-  if (mode.mode == Schedule::Mode::Custom &&
-      (mode.expiresAt == 0 || currentTime < mode.expiresAt)) {
+  const bool expired =
+      mode.expiresAt != 0 && currentTime >= mode.expiresAt;
+  if (mode.mode == Schedule::Mode::Custom && !expired) {
     return mode.modeId;
   }
   return Schedule::modeForDay(plan, section, rtcWeekday);
 }
 
+const Schedule::Exception* exceptionForDate(
+    const Schedule::Snapshot& plan, uint8_t section, const DateTime& now) {
+  char date[11];
+  snprintf(date, sizeof(date), "%04d-%02d-%02d",
+           now.year(), now.month(), now.day());
+  for (uint8_t index = 0; index < plan.exceptionCount; ++index) {
+    const Schedule::Exception& exception = plan.exceptions[index];
+    if (exception.enabled && strcmp(exception.date, date) == 0 &&
+        (exception.section == section ||
+         exception.section == Schedule::allSections)) {
+      return &exception;
+    }
+  }
+  return nullptr;
+}
+
 void activateBell(uint8_t section, Schedule::BellPattern pattern,
-                  uint32_t now, const char* label) {
+                  uint32_t now, const char* label, const char* source) {
   bellActive = true;
   relayEnabled = !simulation;
   relayStarted = now;
@@ -75,7 +93,7 @@ void activateBell(uint8_t section, Schedule::BellPattern pattern,
     case Schedule::BellPattern::Short: Buzzer::play(Buzzer::Pattern::BellShort); break;
     case Schedule::BellPattern::Double: Buzzer::play(Buzzer::Pattern::BellDouble); break;
   }
-  Logger::bell(section, simulation ? "simulation" : "auto", label);
+  Logger::bell(section, simulation ? "simulation" : source, label);
 }
 
 void deactivateRelay() {
@@ -107,7 +125,6 @@ void update(uint32_t now) {
 
   const DateTime currentTime = RtcClock::now();
   const uint32_t key = minuteKey(currentTime);
-  const uint8_t today = dayMask(currentTime.dayOfTheWeek());
   const uint32_t dateKey = localDateKey(currentTime);
   const uint32_t clockRevision = RtcClock::timeChangeRevision();
   if (clockRevision != seenClockRevision) {
@@ -116,19 +133,48 @@ void update(uint32_t now) {
     Logger::add("horloge", "Correction RTC detectee; doublons du jour bloques");
   }
   Schedule::getSnapshot(currentPlan);
-  const Schedule::Snapshot& plan = currentPlan;
+  Schedule::Snapshot& plan = currentPlan;
+  bool modeExpired = false;
+  for (uint8_t section = 0; section < Schedule::sectionCount; ++section) {
+    Schedule::SectionMode& mode = plan.modes[section];
+    if (mode.expiresAt == 0 || currentTime.unixtime() < mode.expiresAt) {
+      continue;
+    }
+    mode.mode = Schedule::Mode::Normal;
+    strlcpy(mode.modeId,
+            Schedule::modeForDay(plan, section,
+                                 currentTime.dayOfTheWeek()),
+            sizeof(mode.modeId));
+    mode.expiresAt = 0;
+    modeExpired = true;
+  }
+  if (modeExpired) {
+    Schedule::setModes(plan.modes);
+    Logger::add("mode", "Expiration du mode temporaire; retour au planning");
+  }
   for (uint8_t index = 0; index < plan.eventCount; ++index) {
     const Schedule::Event& event = plan.events[index];
+    if (event.section >= Schedule::sectionCount) continue;
     const uint32_t signature = eventSignature(event);
     if (signature != lastEventSignature[index]) {
       lastEventSignature[index] = signature;
       lastFiredDate[index] = UINT32_MAX;
     }
+    const Schedule::Exception* exception =
+        exceptionForDate(plan, event.section, currentTime);
     const char* activeMode =
         activeScheduleMode(plan, event.section, currentTime.dayOfTheWeek(),
                            currentTime.unixtime());
+    if (plan.modes[event.section].mode == Schedule::Mode::Normal &&
+        exception != nullptr) {
+      activeMode = exception->silent ? nullptr : exception->modeId;
+    }
+    const bool exceptionApplies =
+        exception != nullptr &&
+        plan.modes[event.section].mode == Schedule::Mode::Normal;
     if (key == suppressedBootMinute || !event.enabled ||
-        (event.daysMask & today) == 0 ||
+        (!exceptionApplies &&
+         (event.daysMask & dayMask(currentTime.dayOfTheWeek())) == 0) ||
         event.time[0] != (currentTime.hour() / 10 + '0') ||
         event.time[1] != (currentTime.hour() % 10 + '0') ||
         event.time[3] != (currentTime.minute() / 10 + '0') ||
@@ -138,7 +184,7 @@ void update(uint32_t now) {
       continue;
     }
     lastFiredDate[index] = dateKey;
-    activateBell(event.section, event.pattern, now, event.label);
+    activateBell(event.section, event.pattern, now, event.label, "auto");
   }
 }
 
@@ -154,7 +200,8 @@ bool requestManual(uint8_t sectionMask) {
   for (uint8_t section = 0; section < Schedule::sectionCount; ++section) {
     if ((sectionMask & (1U << section)) == 0 ||
         modes[section].mode == Schedule::Mode::Silence) continue;
-    activateBell(section, Schedule::BellPattern::Short, now, "Manuelle");
+    activateBell(section, Schedule::BellPattern::Short, now, "Manuelle",
+                 "bouton");
     requested = true;
   }
   return requested;
