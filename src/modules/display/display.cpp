@@ -23,21 +23,33 @@ uint8_t maskForDay(uint8_t rtcDayOfWeek) {
   return static_cast<uint8_t>(1U << ((rtcDayOfWeek + 6U) % 7U));
 }
 
+const char* scheduledModeForDate(const Schedule::Snapshot& plan,
+                                 uint8_t section, const DateTime& now);
+const Schedule::Exception* exceptionForDate(
+    const Schedule::Snapshot& plan, uint8_t section, const DateTime& now);
+
 bool eventMatchesMode(const Schedule::Snapshot& plan,
                       const Schedule::Event& event,
                       const DateTime& candidateTime) {
   const Schedule::SectionMode& mode = plan.modes[event.section];
-  if (mode.mode == Schedule::Mode::Silence ||
-      mode.mode == Schedule::Mode::Manual) {
+  const bool expired =
+      mode.expiresAt != 0 && candidateTime.unixtime() >= mode.expiresAt;
+  const Schedule::Exception* exception =
+      exceptionForDate(plan, event.section, candidateTime);
+  const bool exceptionApplies =
+      exception != nullptr &&
+      (mode.mode == Schedule::Mode::Normal || expired);
+  if (!exceptionApplies &&
+      (event.daysMask & maskForDay(candidateTime.dayOfTheWeek())) == 0) {
     return false;
   }
-  const char* activeMode =
-      mode.mode == Schedule::Mode::Custom &&
-              (mode.expiresAt == 0 ||
-               candidateTime.unixtime() < mode.expiresAt)
-          ? mode.modeId
-          : Schedule::modeForDay(plan, event.section,
-                                 candidateTime.dayOfTheWeek());
+  if (exceptionApplies && exception->silent) return false;
+  if (!expired && (mode.mode == Schedule::Mode::Silence ||
+                   mode.mode == Schedule::Mode::Manual)) {
+    return false;
+  }
+  const char* activeMode = scheduledModeForDate(
+      plan, event.section, candidateTime);
   return strcmp(event.modeId, activeMode) == 0;
 }
 
@@ -52,19 +64,49 @@ const char* namedMode(const Schedule::Snapshot& plan, uint8_t section,
   return modeId;
 }
 
+const Schedule::Exception* exceptionForDate(
+    const Schedule::Snapshot& plan, uint8_t section, const DateTime& now) {
+  char date[11];
+  snprintf(date, sizeof(date), "%04d-%02d-%02d",
+           now.year(), now.month(), now.day());
+  for (uint8_t index = 0; index < plan.exceptionCount; ++index) {
+    const Schedule::Exception& exception = plan.exceptions[index];
+    if (exception.enabled && strcmp(exception.date, date) == 0 &&
+        (exception.section == section ||
+         exception.section == Schedule::allSections)) {
+      return &exception;
+    }
+  }
+  return nullptr;
+}
+
+const char* scheduledModeForDate(const Schedule::Snapshot& plan,
+                                 uint8_t section, const DateTime& now) {
+  const Schedule::SectionMode& mode = plan.modes[section];
+  const bool expired =
+      mode.expiresAt != 0 && now.unixtime() >= mode.expiresAt;
+  const Schedule::Exception* exception =
+      exceptionForDate(plan, section, now);
+  if ((mode.mode == Schedule::Mode::Normal || expired) &&
+      exception != nullptr) {
+    return exception->silent ? "" : exception->modeId;
+  }
+  if (mode.mode == Schedule::Mode::Custom && !expired) return mode.modeId;
+  return Schedule::modeForDay(plan, section, now.dayOfTheWeek());
+}
+
 const char* currentModeName(const Schedule::Snapshot& plan, uint8_t section,
                             const DateTime& now) {
   const Schedule::SectionMode& mode = plan.modes[section];
-  if (mode.mode == Schedule::Mode::Silence ||
-      mode.mode == Schedule::Mode::Manual) {
+  if ((mode.mode == Schedule::Mode::Silence ||
+       mode.mode == Schedule::Mode::Manual) &&
+      (mode.expiresAt == 0 || now.unixtime() < mode.expiresAt)) {
     return Schedule::modeName(mode.mode);
   }
-  if (mode.mode == Schedule::Mode::Custom &&
-      (mode.expiresAt == 0 || now.unixtime() < mode.expiresAt)) {
-    return namedMode(plan, section, mode.modeId);
-  }
-  return namedMode(plan, section,
-                   Schedule::modeForDay(plan, section, now.dayOfTheWeek()));
+  const char* scheduledMode = scheduledModeForDate(plan, section, now);
+  return scheduledMode[0] == '\0'
+      ? "Ferie"
+      : namedMode(plan, section, scheduledMode);
 }
 
 void drawNextBell(const Schedule::Snapshot& plan, const DateTime& now) {
@@ -82,7 +124,6 @@ void drawNextBell(const Schedule::Snapshot& plan, const DateTime& now) {
     for (uint8_t dayOffset = 0; dayOffset < 8; ++dayOffset) {
       const DateTime candidate = today + TimeSpan(dayOffset, hour, minute, 0);
       if (candidate.unixtime() <= now.unixtime() ||
-          (event.daysMask & maskForDay(candidate.dayOfTheWeek())) == 0 ||
           !eventMatchesMode(plan, event, candidate)) {
         continue;
       }
