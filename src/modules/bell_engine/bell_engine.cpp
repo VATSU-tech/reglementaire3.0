@@ -4,6 +4,9 @@
 #include <cstring>
 #include <stdio.h>
 
+#include <freertos/FreeRTOS.h>
+#include <freertos/semphr.h>
+
 #include "../buzzer/buzzer.h"
 #include "../relays/relays.h"
 #include "../rtc_clock/rtc_clock.h"
@@ -11,7 +14,6 @@
 #include "../logger/logger.h"
 
 namespace {
-bool simulation = false;
 bool bellActive = false;
 bool relayEnabled = false;
 uint32_t relayStarted = 0;
@@ -21,8 +23,10 @@ uint32_t seenClockRevision = 0;
 uint32_t lastFiredDate[Schedule::maxEvents] = {};
 uint32_t lastEventSignature[Schedule::maxEvents] = {};
 uint32_t lastManualAt = 0;
+bool hasManualRequest = false;
 constexpr uint32_t manualCooldownMs = 1000;
 Schedule::Snapshot currentPlan = {};
+SemaphoreHandle_t stateMutex = nullptr;
 
 uint8_t dayMask(uint8_t dayOfWeek) {
   return static_cast<uint8_t>(1U << ((dayOfWeek + 6U) % 7U));
@@ -80,12 +84,13 @@ const Schedule::Exception* exceptionForDate(
 }
 
 void activateBell(uint8_t section, Schedule::BellPattern pattern,
-                  uint32_t now, const char* label, const char* source) {
+                  uint32_t now, const char* label, const char* source,
+                  bool simulate) {
   bellActive = true;
-  relayEnabled = !simulation;
+  relayEnabled = !simulate;
   relayStarted = now;
   relayDuration = pattern == Schedule::BellPattern::Long ? 900U : 300U;
-  if (!simulation) {
+  if (!simulate) {
     Relays::set(static_cast<Relays::Section>(section), true);
   }
   switch (pattern) {
@@ -93,7 +98,7 @@ void activateBell(uint8_t section, Schedule::BellPattern pattern,
     case Schedule::BellPattern::Short: Buzzer::play(Buzzer::Pattern::BellShort); break;
     case Schedule::BellPattern::Double: Buzzer::play(Buzzer::Pattern::BellDouble); break;
   }
-  Logger::bell(section, simulation ? "simulation" : source, label);
+  Logger::bell(section, simulate ? "simulation" : source, label);
 }
 
 void deactivateRelay() {
@@ -107,6 +112,11 @@ void deactivateRelay() {
 
 namespace BellEngine {
 void begin() {
+  if (stateMutex == nullptr) stateMutex = xSemaphoreCreateMutex();
+  if (stateMutex == nullptr) {
+    Logger::add("sonnerie", "Mutex indisponible; moteur desactive");
+    return;
+  }
   bellActive = false;
   relayEnabled = false;
   for (uint8_t index = 0; index < Schedule::maxEvents; ++index) {
@@ -120,8 +130,15 @@ void begin() {
 }
 
 void update(uint32_t now) {
+  if (stateMutex == nullptr ||
+      xSemaphoreTake(stateMutex, 0) != pdTRUE) {
+    return;
+  }
   if (bellActive && now - relayStarted >= relayDuration) deactivateRelay();
-  if (!RtcClock::isAvailable() || !RtcClock::update()) return;
+  if (!RtcClock::isAvailable() || !RtcClock::update()) {
+    xSemaphoreGive(stateMutex);
+    return;
+  }
 
   const DateTime currentTime = RtcClock::now();
   const uint32_t key = minuteKey(currentTime);
@@ -184,39 +201,59 @@ void update(uint32_t now) {
       continue;
     }
     lastFiredDate[index] = dateKey;
-    activateBell(event.section, event.pattern, now, event.label, "auto");
+    activateBell(event.section, event.pattern, now, event.label, "auto", false);
   }
+  xSemaphoreGive(stateMutex);
 }
 
-bool requestManual(uint8_t sectionMask) {
+bool requestManual(uint8_t sectionMask, Schedule::BellPattern pattern,
+                   const char* source, bool simulate) {
+  if (stateMutex == nullptr ||
+      static_cast<uint8_t>(pattern) >
+          static_cast<uint8_t>(Schedule::BellPattern::Double)) {
+    return false;
+  }
+  const char* safeSource =
+      source != nullptr && strcmp(source, "web") == 0 ? "web" : "bouton";
+  Schedule::SectionMode modes[Schedule::sectionCount] = {};
+  Schedule::getModes(modes);
+  uint8_t eligibleSections = 0;
+  for (uint8_t section = 0; section < Schedule::sectionCount; ++section) {
+    if ((sectionMask & (1U << section)) != 0 &&
+        modes[section].mode != Schedule::Mode::Silence) {
+      eligibleSections |= static_cast<uint8_t>(1U << section);
+    }
+  }
+  if (eligibleSections == 0 ||
+      xSemaphoreTake(stateMutex, portMAX_DELAY) != pdTRUE) {
+    return false;
+  }
   const uint32_t now = millis();
-  if (sectionMask == 0 || bellActive || now - lastManualAt < manualCooldownMs) {
+  if (bellActive ||
+      (hasManualRequest && now - lastManualAt < manualCooldownMs)) {
+    xSemaphoreGive(stateMutex);
     return false;
   }
   lastManualAt = now;
-  Schedule::SectionMode modes[Schedule::sectionCount] = {};
-  Schedule::getModes(modes);
-  bool requested = false;
+  hasManualRequest = true;
   for (uint8_t section = 0; section < Schedule::sectionCount; ++section) {
-    if ((sectionMask & (1U << section)) == 0 ||
-        modes[section].mode == Schedule::Mode::Silence) continue;
-    activateBell(section, Schedule::BellPattern::Short, now, "Manuelle",
-                 "bouton");
-    requested = true;
+    if ((eligibleSections & (1U << section)) == 0) continue;
+    activateBell(section, pattern, now, "Manuelle", safeSource, simulate);
   }
-  return requested;
+  xSemaphoreGive(stateMutex);
+  return true;
 }
 
 void requestEmergency() {
+  if (stateMutex != nullptr) xSemaphoreTake(stateMutex, portMAX_DELAY);
   if (bellActive) deactivateRelay();
   Buzzer::play(Buzzer::Pattern::Emergency);
-  if (!simulation) Relays::setAll(true);
-  relayEnabled = !simulation;
+  Relays::setAll(true);
+  relayEnabled = true;
   bellActive = true;
   relayStarted = millis();
   relayDuration = 3000;
   Logger::modeChange("urgence", "bouton", 7);
+  if (stateMutex != nullptr) xSemaphoreGive(stateMutex);
 }
-
-void setSimulation(bool enabled) { simulation = enabled; }
 }  // namespace BellEngine
