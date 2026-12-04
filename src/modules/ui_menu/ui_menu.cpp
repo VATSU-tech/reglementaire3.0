@@ -1,6 +1,7 @@
 #include "ui_menu.h"
 
 #include <Arduino.h>
+#include <LittleFS.h>
 #include <Preferences.h>
 #include <cstring>
 
@@ -40,6 +41,7 @@ uint8_t modeIndex = 0;
 uint8_t customSection = 0;
 uint8_t customModeIndex = 0;
 uint8_t durationIndex = 0;
+uint8_t infoIndex = 0;
 uint8_t sectionSelection = 0;
 uint8_t codeCursor = 0;
 char codeDigits[5] = "0000";
@@ -119,37 +121,62 @@ void scopeSummary(char* output, size_t capacity) {
 }
 
 void renderScope() {
-  Display::showMenu("PORTEE", scopeNames[scopeIndex], "OK pour choisir");
+  Display::showList("PORTEE", scopeNames, 5, scopeIndex,
+                    "P/N NAV  OK CHOISIR");
 }
 
 void renderSectionSelection() {
-  if (sectionCursor >= Schedule::sectionCount) {
-    Display::showMenu("PLUSIEURS", "OK pour continuer",
-                      selectedSectionCount() == 0 ? "Choisir au moins une"
-                                                  : "Sections selectionnees");
-    return;
+  char labels[Schedule::sectionCount + 1][20] = {};
+  const char* items[Schedule::sectionCount + 1] = {};
+  for (uint8_t section = 0; section < Schedule::sectionCount; ++section) {
+    snprintf(labels[section], sizeof(labels[section]), "[%c] %s",
+             (sectionSelection & (1U << section)) != 0 ? 'x' : ' ',
+             sectionNames[section]);
+    items[section] = labels[section];
   }
-  char line[24];
-  snprintf(line, sizeof(line), "%s: %s", sectionNames[sectionCursor],
-           (sectionSelection & (1U << sectionCursor)) != 0 ? "Oui" : "Non");
-  Display::showMenu("PLUSIEURS", line, "OK coche, Suivant");
+  strlcpy(labels[Schedule::sectionCount], "Continuer",
+          sizeof(labels[Schedule::sectionCount]));
+  items[Schedule::sectionCount] = labels[Schedule::sectionCount];
+  Display::showList("PLUSIEURS", items,
+                    Schedule::sectionCount + 1, sectionCursor,
+                    "P/N NAV  OK COCHER");
 }
 
 void renderLock() {
-  char line[20];
-  snprintf(line, sizeof(line), "%u***  position %u",
-           static_cast<unsigned>(codeDigits[codeCursor] - '0'),
-           static_cast<unsigned>(codeCursor + 1));
-  Display::showMenu("CODE MENU", line,
-                    menuLocked ? "Code pour deverrouiller"
-                               : "PIN initial: 1234");
+  Display::showPin(codeDigits, codeCursor, menuLocked);
+}
+
+void renderInfo() {
+  char lines[5][Schedule::labelLength] = {};
+  const char* items[5] = {};
+  char ip[16] = {};
+  Network::copyIpAddress(ip, sizeof(ip));
+  snprintf(lines[0], sizeof(lines[0]), "Firmware %s", FIRMWARE_VERSION);
+  snprintf(lines[1], sizeof(lines[1]), "IP %s", ip);
+  if (!RtcClock::isAvailable()) {
+    strlcpy(lines[2], "RTC absent", sizeof(lines[2]));
+  } else {
+    strlcpy(lines[2], RtcClock::hasLowBattery() ? "RTC pile faible"
+                                                : "RTC operationnel",
+            sizeof(lines[2]));
+  }
+  snprintf(lines[3], sizeof(lines[3]), "RAM libre %u KB",
+           static_cast<unsigned>(ESP.getFreeHeap() / 1024U));
+  snprintf(lines[4], sizeof(lines[4]), "LittleFS %u/%u KB",
+           static_cast<unsigned>(LittleFS.usedBytes() / 1024U),
+           static_cast<unsigned>(LittleFS.totalBytes() / 1024U));
+  for (uint8_t index = 0; index < 5; ++index) items[index] = lines[index];
+  Display::showList("INFOS SYSTEME", items, 5, infoIndex,
+                    "P/N DEFILER  OK RETOUR");
 }
 
 void openMenu() {
   state = State::Main;
   menuIndex = 0;
   lastActivity = millis();
-  Display::showMenu("MENU", mainItems[0], "");
+  Display::setLocked(menuLocked);
+  Display::showList("MENU", mainItems, 5, menuIndex,
+                    "P/N NAV  OK OUVRIR");
 }
 
 void closeMenu(bool cancelled) {
@@ -158,6 +185,7 @@ void closeMenu(bool cancelled) {
   if (cancelled) Buzzer::play(Buzzer::Pattern::Error);
   else Buzzer::play(Buzzer::Pattern::Confirm);
   Display::showHome();
+  Display::showToast(cancelled ? "Annule" : "Confirme", !cancelled);
 }
 
 void beginScope(State nextState) {
@@ -176,7 +204,8 @@ void continueAfterScope() {
   }
   state = State::ModeChoice;
   modeIndex = 0;
-  Display::showMenu("MODE", modeChoices[modeIndex], "");
+  Display::showList("MODE", modeChoices, 4, modeIndex,
+                    "P/N NAV  OK CHOISIR");
 }
 
 uint32_t expirationForDuration() {
@@ -269,6 +298,7 @@ void finishCodeEntry() {
   }
   menuLocked = !menuLocked;
   lockPreferences.putBool("locked", menuLocked);
+  Display::setLocked(menuLocked);
   Buzzer::play(Buzzer::Pattern::Confirm);
   if (menuLocked) {
     closeMenu(false);
@@ -287,33 +317,44 @@ void finishCodeEntry() {
 void renderCurrentState() {
   switch (state) {
     case State::Main:
-      Display::showMenu("MENU", mainItems[menuIndex], "");
+      Display::showList("MENU", mainItems, 5, menuIndex,
+                        "P/N NAV  OK OUVRIR");
       break;
     case State::ModeScope: renderScope(); break;
     case State::ScopeSections: renderSectionSelection(); break;
     case State::ModeChoice:
-      Display::showMenu("MODE", modeChoices[modeIndex], "");
+      Display::showList("MODE", modeChoices, 4, modeIndex,
+                        "P/N NAV  OK CHOISIR");
       break;
     case State::ModeCustom: {
       const uint8_t count = scheduleModeCount(customSection);
+      char labels[Schedule::maxModes][Schedule::labelLength] = {};
+      const char* items[Schedule::maxModes] = {};
       char modeId[Schedule::modeIdLength] = {};
-      char name[Schedule::labelLength] = "Aucun mode";
-      if (count > 0) {
-        customModeIndex %= count;
-        scheduleModeAt(customSection, customModeIndex, modeId, sizeof(modeId),
-                       name, sizeof(name));
+      for (uint8_t index = 0; index < count; ++index) {
+        scheduleModeAt(customSection, index, modeId, sizeof(modeId),
+                       labels[index], sizeof(labels[index]));
+        items[index] = labels[index];
       }
       char title[24];
       snprintf(title, sizeof(title), "MODE %s", sectionNames[customSection]);
-      char instruction[24];
-      snprintf(instruction, sizeof(instruction), "%u/%u OK suivant",
-               static_cast<unsigned>(selectedPositionOf(customSection) + 1),
-               static_cast<unsigned>(selectedSectionCount()));
-      Display::showMenu(title, name, instruction);
+      if (count == 0) {
+        Display::showMenu(title, "Aucun mode configure",
+                          "Creer sur la page web");
+      } else {
+        customModeIndex %= count;
+        char footer[24];
+        snprintf(footer, sizeof(footer), "%u/%u  OK SUIVANT",
+                 static_cast<unsigned>(selectedPositionOf(customSection) + 1),
+                 static_cast<unsigned>(selectedSectionCount()));
+        Display::showList(title, items, count, customModeIndex,
+                          footer);
+      }
       break;
     }
     case State::ModeDuration:
-      Display::showMenu("DUREE", durationNames[durationIndex], "");
+      Display::showList("DUREE", durationNames, 3, durationIndex,
+                        "P/N NAV  OK CHOISIR");
       break;
     case State::Confirm: {
       char detail[26] = {};
@@ -368,12 +409,7 @@ void renderCurrentState() {
     case State::Test:
       Display::showMenu("TEST", "Test lance", "simulation relais");
       break;
-    case State::Infos: {
-      char line[32];
-      snprintf(line, sizeof(line), "IP %s", Network::ipAddress());
-      Display::showMenu("INFOS", line, "v" FIRMWARE_VERSION);
-      break;
-    }
+    case State::Infos: renderInfo(); break;
     case State::Lock: renderLock(); break;
     case State::Home: break;
   }
@@ -386,10 +422,23 @@ void begin() {
   lastActivity = 0;
   lockPreferences.begin("menu", false);
   menuLocked = lockPreferences.getBool("locked", false);
+  Display::setLocked(menuLocked);
   Display::showHome();
 }
 
 bool isOpen() { return state != State::Home; }
+
+bool setPin(const char* pin) {
+  if (pin == nullptr || strlen(pin) != 4) return false;
+  for (uint8_t index = 0; index < 4; ++index) {
+    if (pin[index] < '0' || pin[index] > '9') return false;
+  }
+  Preferences settings;
+  if (!settings.begin("menu", false)) return false;
+  const size_t written = settings.putString("pin", pin);
+  settings.end();
+  return written == 4;
+}
 
 void update() {
   const uint32_t now = millis();
@@ -454,6 +503,7 @@ void update() {
           state = State::Test;
         } else if (menuIndex == 3) {
           state = State::Infos;
+          infoIndex = 0;
         } else {
           state = State::Lock;
           codeCursor = 0;
@@ -594,7 +644,19 @@ void update() {
       }
       continue;
     }
-    if (state == State::Test || state == State::Infos) {
+    if (state == State::Infos) {
+      if (event.id == Buttons::Id::Previous) {
+        infoIndex = static_cast<uint8_t>((infoIndex + 4) % 5);
+        renderInfo();
+      } else if (event.id == Buttons::Id::Next) {
+        infoIndex = static_cast<uint8_t>((infoIndex + 1) % 5);
+        renderInfo();
+      } else if (event.id == Buttons::Id::Ok) {
+        closeMenu(false);
+      }
+      continue;
+    }
+    if (state == State::Test) {
       if (event.id == Buttons::Id::Ok) closeMenu(false);
       continue;
     }
