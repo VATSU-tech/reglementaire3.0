@@ -32,7 +32,18 @@ bool validDate(const char* value) {
       static_cast<uint8_t>((value[5] - '0') * 10 + value[6] - '0');
   const uint8_t day =
       static_cast<uint8_t>((value[8] - '0') * 10 + value[9] - '0');
-  return month >= 1 && month <= 12 && day >= 1 && day <= 31;
+  const uint16_t year = static_cast<uint16_t>(
+      (value[0] - '0') * 1000 + (value[1] - '0') * 100 +
+      (value[2] - '0') * 10 + value[3] - '0');
+  if (month < 1 || month > 12 || day < 1) return false;
+  const uint8_t monthDays[] = {31, 28, 31, 30, 31, 30,
+                               31, 31, 30, 31, 30, 31};
+  uint8_t maxDay = monthDays[month - 1];
+  if (month == 2 && year % 4 == 0 &&
+      (year % 100 != 0 || year % 400 == 0)) {
+    maxDay = 29;
+  }
+  return day <= maxDay;
 }
 
 size_t utf8CharacterCount(const char* text, size_t capacity) {
@@ -110,8 +121,20 @@ bool hasModeForSection(const Schedule::Snapshot& snapshot, uint8_t section) {
 namespace Schedule {
 void begin() {
   if (scheduleMutex == nullptr) scheduleMutex = xSemaphoreCreateMutex();
+  current = {};
+  current.modeCount = sectionCount;
   for (uint8_t index = 0; index < sectionCount; ++index) {
+    ScheduleMode& mode = current.scheduleModes[index];
+    mode.section = index;
+    strlcpy(mode.id, "normal", sizeof(mode.id));
+    strlcpy(mode.name, "Normal", sizeof(mode.name));
+    for (uint8_t weekday = 0; weekday < 7; ++weekday) {
+      strlcpy(current.dayModes[index][weekday], "normal",
+              sizeof(current.dayModes[index][weekday]));
+    }
     current.modes[index].mode = Mode::Normal;
+    strlcpy(current.modes[index].modeId, "normal",
+            sizeof(current.modes[index].modeId));
   }
 }
 
@@ -256,9 +279,42 @@ bool replaceSchedule(Snapshot& candidate, Validation& result) {
   }
 
   for (uint8_t index = 0; index < candidate.exceptionCount; ++index) {
-    if (!validDate(candidate.exceptions[index].date)) {
+    const Exception& exception = candidate.exceptions[index];
+    if (!validDate(exception.date) ||
+        (exception.section != allSections &&
+         exception.section >= sectionCount)) {
       result = Validation::InvalidDate;
       return false;
+    }
+    if (exception.enabled && !exception.silent) {
+      bool validMode = true;
+      if (exception.section == allSections) {
+        for (uint8_t section = 0; section < sectionCount; ++section) {
+          uint8_t foundIndex = 0;
+          validMode = validMode &&
+                      modeIndex(candidate, section, exception.modeId,
+                                foundIndex);
+        }
+      } else {
+        uint8_t foundIndex = 0;
+        validMode = modeIndex(candidate, exception.section,
+                              exception.modeId, foundIndex);
+      }
+      if (!validMode) {
+        result = Validation::ScheduleModeInUse;
+        return false;
+      }
+    }
+    for (uint8_t previous = 0; previous < index; ++previous) {
+      const Exception& other = candidate.exceptions[previous];
+      if (other.enabled && exception.enabled &&
+          strcmp(other.date, exception.date) == 0 &&
+          (other.section == exception.section ||
+           other.section == allSections ||
+           exception.section == allSections)) {
+        result = Validation::InvalidDate;
+        return false;
+      }
     }
   }
 

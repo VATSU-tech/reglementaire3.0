@@ -4,7 +4,8 @@
 
 namespace Schedule {
 constexpr uint8_t sectionCount = 3;
-constexpr uint8_t maxEvents = 48;
+constexpr uint8_t allSections = UINT8_MAX;
+constexpr uint8_t maxEvents = 96;
 constexpr uint8_t maxExceptions = 24;
 constexpr uint8_t maxModes = 24;
 constexpr uint8_t modeIdLength = 20;
@@ -26,6 +27,7 @@ struct Event {
 
 struct Exception {
   bool enabled;
+  uint8_t section;
   char date[11];
   char modeId[modeIdLength];
   bool silent;
