@@ -1,11 +1,12 @@
 #pragma once
 
+#include <stddef.h>
 #include <stdint.h>
 
 namespace Auth {
 void begin();
 bool login(const char* password);
-const char* token();
+void copyToken(char* output, size_t capacity);
 bool isAuthenticated(const char* token);
 bool changePassword(const char* currentPassword, const char* newPassword);
 void logout(const char* token);

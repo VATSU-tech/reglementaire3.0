@@ -1,8 +1,11 @@
 #include "auth.h"
 
+#include <Arduino.h>
 #include <Preferences.h>
 #include <mbedtls/md.h>
 #include <cstring>
+#include <freertos/FreeRTOS.h>
+#include <freertos/semphr.h>
 
 namespace {
 Preferences authPreferences;
@@ -11,6 +14,7 @@ char activeToken[33] = "";
 uint8_t failedAttempts = 0;
 uint32_t blockedUntil = 0;
 bool forcedChange = true;
+SemaphoreHandle_t authMutex = nullptr;
 
 void hashPassword(const char* password, char output[65]) {
   uint8_t digest[32];
@@ -27,10 +31,31 @@ void hashPassword(const char* password, char output[65]) {
   }
   output[64] = '\0';
 }
+
+bool passwordMatchesLocked(const char* password) {
+  if (password == nullptr || strlen(password) > 64 ||
+      (blockedUntil != 0 &&
+       static_cast<int32_t>(millis() - blockedUntil) < 0)) {
+    return false;
+  }
+  char candidate[65];
+  hashPassword(password, candidate);
+  if (memcmp(candidate, expectedHash, sizeof(candidate)) == 0) {
+    failedAttempts = 0;
+    return true;
+  }
+  if (++failedAttempts >= 5) {
+    failedAttempts = 0;
+    blockedUntil = millis() + 300000U;
+  }
+  return false;
+}
 }  // namespace
 
 namespace Auth {
 void begin() {
+  authMutex = xSemaphoreCreateMutex();
+  if (authMutex == nullptr) return;
   authPreferences.begin("auth", false);
   const bool hasHash = authPreferences.isKey("hash");
   String stored = hasHash ? authPreferences.getString("hash", "") : "";
@@ -41,51 +66,85 @@ void begin() {
 }
 
 bool login(const char* password) {
-  if (millis() < blockedUntil) return false;
-  char candidate[65];
-  hashPassword(password, candidate);
-  if (memcmp(candidate, expectedHash, sizeof(candidate)) == 0) {
-    failedAttempts = 0;
+  if (authMutex == nullptr) return false;
+  xSemaphoreTake(authMutex, portMAX_DELAY);
+  if (passwordMatchesLocked(password)) {
     snprintf(activeToken, sizeof(activeToken), "%08lx%08lx%08lx%08lx",
              static_cast<unsigned long>(esp_random()),
              static_cast<unsigned long>(esp_random()),
              static_cast<unsigned long>(esp_random()),
              static_cast<unsigned long>(esp_random()));
+    xSemaphoreGive(authMutex);
     return true;
   }
-
-  if (++failedAttempts >= 5) {
-    failedAttempts = 0;
-    blockedUntil = millis() + 300000;
-  }
-
+  xSemaphoreGive(authMutex);
   return false;
 }
 
-const char* token() { return activeToken; }
+void copyToken(char* output, size_t capacity) {
+  if (output == nullptr || capacity == 0) return;
+  if (authMutex == nullptr) {
+    output[0] = '\0';
+    return;
+  }
+  xSemaphoreTake(authMutex, portMAX_DELAY);
+  strlcpy(output, activeToken, capacity);
+  xSemaphoreGive(authMutex);
+}
 
 bool isAuthenticated(const char* token) {
-  return forcedChange ? false : token != nullptr && strcmp(token, activeToken) == 0;
+  if (authMutex == nullptr) return false;
+  xSemaphoreTake(authMutex, portMAX_DELAY);
+  const bool authenticated =
+      !forcedChange && token != nullptr && strcmp(token, activeToken) == 0;
+  xSemaphoreGive(authMutex);
+  return authenticated;
 }
 
 bool changePassword(const char* currentPassword, const char* newPassword) {
-  if (strlen(newPassword) < 8) return false;
-  if (!login(currentPassword)) return false;
-  hashPassword(newPassword, expectedHash);
-  if (!authPreferences.begin("auth", false)) return false;
-  const size_t written = authPreferences.putString("hash", expectedHash);
+  if (authMutex == nullptr || currentPassword == nullptr ||
+      newPassword == nullptr || strlen(currentPassword) > 64 ||
+      strlen(newPassword) < 8 || strlen(newPassword) > 64) {
+    return false;
+  }
+  xSemaphoreTake(authMutex, portMAX_DELAY);
+  if (!passwordMatchesLocked(currentPassword)) {
+    xSemaphoreGive(authMutex);
+    return false;
+  }
+  char newHash[65];
+  hashPassword(newPassword, newHash);
+  if (!authPreferences.begin("auth", false)) {
+    xSemaphoreGive(authMutex);
+    return false;
+  }
+  const size_t written = authPreferences.putString("hash", newHash);
   authPreferences.end();
-  if (written == 0) return false;
+  if (written == 0) {
+    xSemaphoreGive(authMutex);
+    return false;
+  }
+  strlcpy(expectedHash, newHash, sizeof(expectedHash));
   forcedChange = false;
+  xSemaphoreGive(authMutex);
   return true;
 }
 
 void logout(const char* tokenValue) {
+  if (authMutex == nullptr) return;
+  xSemaphoreTake(authMutex, portMAX_DELAY);
   if (tokenValue != nullptr && strcmp(tokenValue, activeToken) == 0) {
     activeToken[0] = '\0';
   }
+  xSemaphoreGive(authMutex);
 }
 
-bool needsForcedChange() { return forcedChange; }
+bool needsForcedChange() {
+  if (authMutex == nullptr) return true;
+  xSemaphoreTake(authMutex, portMAX_DELAY);
+  const bool required = forcedChange;
+  xSemaphoreGive(authMutex);
+  return required;
+}
 void update() {}
 }  // namespace Auth
