@@ -2,6 +2,11 @@ const $ = (selector) => document.querySelector(selector);
 const sectionNames = ["Maternelle", "Primaire", "Secondaire"];
 const weekdayNames = ["Lun", "Mar", "Mer", "Jeu", "Ven", "Sam", "Dim"];
 const weekdayNamesLong = ["Lundi", "Mardi", "Mercredi", "Jeudi", "Vendredi", "Samedi", "Dimanche"];
+const maxExceptions = 64;
+const monthNames = [
+  "janvier", "février", "mars", "avril", "mai", "juin",
+  "juillet", "août", "septembre", "octobre", "novembre", "décembre"
+];
 
 let token = sessionStorage.getItem("authToken") || "";
 let planning = { events: [], exceptions: [] };
@@ -14,7 +19,9 @@ let statusRefreshTimer = 0;
 let statusRefreshBusy = false;
 let lastStatusError = "";
 const selectedModeBySection = {};
-const editingModeId = ["", "", ""];
+let editingModeId = ["", "", ""];
+let calendarCursor = new Date(new Date().getFullYear(), new Date().getMonth(), 1);
+let calendarLastClickedDate = null;
 
 function setAuthenticated(visible) {
   $("#auth").hidden = visible;
@@ -60,7 +67,7 @@ function updateEditorMeta() {
   const quotas = $("#scheduleQuotas");
   if (quotas) {
     quotas.textContent =
-      `Sonneries ${planning.events.length}/96 · Modes ${scheduleData.scheduleModes.length}/24 · Exceptions ${planning.exceptions.length}/24`;
+      `Sonneries ${planning.events.length}/96 · Modes ${scheduleData.scheduleModes.length}/24 · Exceptions ${planning.exceptions.length}/${maxExceptions}`;
   }
 }
 
@@ -81,7 +88,7 @@ function validateImportedPlanning(value) {
   if (!isRecord(value) || !Array.isArray(value.events) ||
       !Array.isArray(value.exceptions) || !Array.isArray(value.scheduleModes) ||
       !Array.isArray(value.dayModes) || value.events.length > 96 ||
-      value.exceptions.length > 24 || value.scheduleModes.length > 24 ||
+      value.exceptions.length > maxExceptions || value.scheduleModes.length > 24 ||
       value.dayModes.length > 21) {
     return false;
   }
@@ -285,7 +292,169 @@ function exceptionModeOptions(section, selectedId) {
   ).join("");
 }
 
+function formatIsoDate(date) {
+  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
+}
+
+function parseIsoDate(dateText) {
+  const parts = (dateText || "").split("-").map(Number);
+  if (parts.length !== 3 || parts.some(Number.isNaN)) return null;
+  return new Date(parts[0], parts[1] - 1, parts[2]);
+}
+
+function sortExceptions() {
+  planning.exceptions.sort((a, b) =>
+    (a.date || "").localeCompare(b.date || "") ||
+    Number(a.section ?? 255) - Number(b.section ?? 255));
+}
+
+function syncCalendarModeOptions() {
+  const sectionSelect = $("#calendarSection");
+  const actionSelect = $("#calendarAction");
+  const modeField = $("#calendarModeField");
+  const modeSelect = $("#calendarModeId");
+  if (!sectionSelect || !actionSelect || !modeField || !modeSelect) return;
+  const isModeAction = actionSelect.value === "mode";
+  modeField.hidden = !isModeAction;
+  const section = Number(sectionSelect.value);
+  const current = modeSelect.value;
+  const modes = exceptionModesForSection(section);
+  modeSelect.innerHTML = modes.map((mode) =>
+    `<option value="${escapeHtml(mode.id)}">${escapeHtml(mode.name)}</option>`
+  ).join("");
+  if (modes.some((mode) => mode.id === current)) modeSelect.value = current;
+}
+
+function calendarBadgeLabel(exception) {
+  const section = Number(exception.section ?? 255);
+  const prefix = section === 255 ? "" : ` (${sectionNames[section][0]})`;
+  if (!exception.enabled) return `Inactif${prefix}`;
+  if (exception.silent) return `OFF${prefix}`;
+  const modeSection = section === 255 ? 0 : section;
+  const mode = modesForSection(modeSection).find((item) => item.id === exception.modeId);
+  return `${mode ? mode.name : exception.modeId}${prefix}`;
+}
+
+function renderExceptionCalendar() {
+  const grid = $("#exceptionCalendarGrid");
+  const label = $("#calendarMonthLabel");
+  if (!grid || !label) return;
+  const year = calendarCursor.getFullYear();
+  const month = calendarCursor.getMonth();
+  label.textContent = `${monthNames[month]} ${year}`;
+
+  const firstOfMonth = new Date(year, month, 1);
+  const mondayOffset = (firstOfMonth.getDay() + 6) % 7;
+  const gridStart = new Date(year, month, 1 - mondayOffset);
+  const todayIso = formatIsoDate(new Date());
+  const selectedSection = Number($("#calendarSection")?.value ?? 255);
+
+  const cells = [];
+  for (let offset = 0; offset < 42; offset++) {
+    const cellDate = new Date(gridStart.getFullYear(), gridStart.getMonth(), gridStart.getDate() + offset);
+    const iso = formatIsoDate(cellDate);
+    const isOutside = cellDate.getMonth() !== month;
+    const dow = cellDate.getDay();
+    const isWeekend = dow === 0 || dow === 6;
+    const matches = planning.exceptions.filter((item) => item.date === iso);
+    const primary = matches.find((item) => Number(item.section ?? 255) === selectedSection)
+      || matches.find((item) => Number(item.section ?? 255) === 255)
+      || matches[0];
+
+    const classes = ["calendar-day"];
+    if (isOutside) classes.push("is-outside");
+    if (isWeekend) classes.push("is-weekend");
+    if (iso === todayIso) classes.push("is-today");
+    if (primary) {
+      if (!primary.enabled) classes.push("is-disabled");
+      else if (primary.silent) classes.push("is-off");
+      else classes.push("is-mode");
+    }
+    const badge = primary
+      ? `<span class="calendar-day-badge">${escapeHtml(calendarBadgeLabel(primary))}${matches.length > 1 ? ` +${matches.length - 1}` : ""}</span>`
+      : "";
+    cells.push(`<button class="${classes.join(" ")}" type="button" data-calendar-date="${iso}" title="${iso}">
+      <span class="calendar-day-num">${cellDate.getDate()}</span>${badge}
+    </button>`);
+  }
+  grid.innerHTML = cells.join("");
+}
+
+function setCalendarException(dateIso, section, silent, modeId, toggleIfSame) {
+  const existingIndex = planning.exceptions.findIndex((item) =>
+    item.date === dateIso && Number(item.section ?? 255) === section);
+  if (existingIndex >= 0) {
+    const existing = planning.exceptions[existingIndex];
+    const sameAction = existing.enabled && existing.silent === silent &&
+      (silent || existing.modeId === modeId);
+    if (toggleIfSame && sameAction) {
+      planning.exceptions.splice(existingIndex, 1);
+      return true;
+    }
+    existing.enabled = true;
+    existing.silent = silent;
+    existing.modeId = silent ? "normal" : modeId;
+    return true;
+  }
+  if (section !== 255 && planning.exceptions.some((item) =>
+    item.enabled && item.date === dateIso && Number(item.section ?? 255) === 255)) {
+    toast("Une exception « Toute l'école » existe déjà à cette date.");
+    return false;
+  }
+  if (section === 255) {
+    for (let i = planning.exceptions.length - 1; i >= 0; i--) {
+      if (planning.exceptions[i].date === dateIso) {
+        planning.exceptions.splice(i, 1);
+      }
+    }
+  }
+  if (planning.exceptions.length >= maxExceptions) {
+    toast(`La limite de ${maxExceptions} exceptions est atteinte.`);
+    return false;
+  }
+  planning.exceptions.push({
+    enabled: true,
+    section,
+    date: dateIso,
+    modeId: silent ? "normal" : modeId,
+    silent
+  });
+  return true;
+}
+
+function applyCalendarRange(startIso, endIso) {
+  const start = parseIsoDate(startIso);
+  const end = parseIsoDate(endIso);
+  if (!start || !end) {
+    toast("Choisissez une date de début et de fin valides.");
+    return;
+  }
+  const from = start <= end ? start : end;
+  const to = start <= end ? end : start;
+  const section = Number($("#calendarSection")?.value ?? 255);
+  const silent = $("#calendarAction")?.value !== "mode";
+  const modeId = $("#calendarModeId")?.value || exceptionModesForSection(section)[0]?.id || "normal";
+  if (!silent && !modeId) {
+    toast("Aucun mode horaire valide disponible pour cette institution.");
+    return;
+  }
+  let changed = false;
+  for (let d = new Date(from); d <= to; d.setDate(d.getDate() + 1)) {
+    if (!setCalendarException(formatIsoDate(d), section, silent, modeId, false)) {
+      break;
+    }
+    changed = true;
+  }
+  if (changed) {
+    sortExceptions();
+    markUnsaved();
+    renderExceptions();
+  }
+}
+
 function renderExceptions() {
+  syncCalendarModeOptions();
+  renderExceptionCalendar();
   const container = $("#exceptionList");
   if (!container) return;
   container.innerHTML = planning.exceptions.map((exception, index) => {
@@ -825,17 +994,70 @@ $("#scheduleModeGroups").addEventListener("click", (event) => {
 });
 
 $("#addException").addEventListener("click", () => {
-  if (planning.exceptions.length >= 24) {
-    toast("La limite de 24 exceptions est atteinte.");
+  if (planning.exceptions.length >= maxExceptions) {
+    toast(`La limite de ${maxExceptions} exceptions est atteinte.`);
     return;
   }
-  const today = new Date();
-  const date = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, "0")}-${String(today.getDate()).padStart(2, "0")}`;
+  const date = formatIsoDate(new Date());
   planning.exceptions.push({
     enabled: true, section: 255, date, modeId: "normal", silent: true
   });
+  sortExceptions();
   markUnsaved();
   renderExceptions();
+});
+
+$("#calendarPrevMonth").addEventListener("click", () => {
+  calendarCursor = new Date(calendarCursor.getFullYear(), calendarCursor.getMonth() - 1, 1);
+  renderExceptionCalendar();
+});
+
+$("#calendarNextMonth").addEventListener("click", () => {
+  calendarCursor = new Date(calendarCursor.getFullYear(), calendarCursor.getMonth() + 1, 1);
+  renderExceptionCalendar();
+});
+
+$("#calendarToday").addEventListener("click", () => {
+  const now = new Date();
+  calendarCursor = new Date(now.getFullYear(), now.getMonth(), 1);
+  renderExceptionCalendar();
+});
+
+$("#calendarSection").addEventListener("change", () => {
+  syncCalendarModeOptions();
+  renderExceptionCalendar();
+});
+
+$("#calendarAction").addEventListener("change", () => {
+  syncCalendarModeOptions();
+});
+
+$("#exceptionCalendarGrid").addEventListener("click", (event) => {
+  const button = event.target.closest("[data-calendar-date]");
+  if (!button) return;
+  const dateIso = button.dataset.calendarDate;
+  if (event.shiftKey && calendarLastClickedDate) {
+    applyCalendarRange(calendarLastClickedDate, dateIso);
+    calendarLastClickedDate = dateIso;
+    return;
+  }
+  const section = Number($("#calendarSection")?.value ?? 255);
+  const silent = $("#calendarAction")?.value !== "mode";
+  const modeId = $("#calendarModeId")?.value || exceptionModesForSection(section)[0]?.id || "normal";
+  if (!silent && !modeId) {
+    toast("Aucun mode horaire valide disponible pour cette institution.");
+    return;
+  }
+  if (setCalendarException(dateIso, section, silent, modeId, true)) {
+    calendarLastClickedDate = dateIso;
+    sortExceptions();
+    markUnsaved();
+    renderExceptions();
+  }
+});
+
+$("#calendarApplyRange").addEventListener("click", () => {
+  applyCalendarRange($("#calendarRangeStart").value, $("#calendarRangeEnd").value);
 });
 
 $("#exceptionList").addEventListener("click", (event) => {

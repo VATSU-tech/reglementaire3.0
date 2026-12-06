@@ -85,7 +85,53 @@
           <div><p class="section-name">Calendrier</p><h3>Exceptions et jours silencieux</h3></div>
           <button id="addException" class="secondary" type="button">Ajouter une exception</button>
         </div>
-        <p class="form-help">En mode Auto, une exception remplace le mode horaire hebdomadaire pour la date indiquée, ou désactive les sonneries ce jour-là.</p>
+        <p class="form-help">En mode Auto, cliquez sur un jour du calendrier pour l’ajouter ou le retirer automatiquement en tant que jour OFF (silencieux). Maintenez Maj + clic pour sélectionner une période.</p>
+        <div class="calendar-widget">
+          <div class="calendar-controls">
+            <div class="calendar-nav">
+              <button id="calendarPrevMonth" class="secondary" type="button" aria-label="Mois précédent">‹</button>
+              <strong id="calendarMonthLabel" class="calendar-month-label"></strong>
+              <button id="calendarNextMonth" class="secondary" type="button" aria-label="Mois suivant">›</button>
+              <button id="calendarToday" class="secondary" type="button">Aujourd'hui</button>
+            </div>
+            <div class="calendar-options">
+              <label>Institution
+                <select id="calendarSection">
+                  <option value="255">Toute l'école</option>
+                  <option value="0">Maternelle</option>
+                  <option value="1">Primaire</option>
+                  <option value="2">Secondaire</option>
+                </select>
+              </label>
+              <label>Action au clic
+                <select id="calendarAction">
+                  <option value="silent">Jour OFF (silencieux)</option>
+                  <option value="mode">Mode horaire spécial</option>
+                </select>
+              </label>
+              <label id="calendarModeField" hidden>Mode horaire
+                <select id="calendarModeId"></select>
+              </label>
+            </div>
+          </div>
+          <div class="calendar-weekdays" aria-hidden="true">
+            <span>Lun</span><span>Mar</span><span>Mer</span><span>Jeu</span><span>Ven</span><span>Sam</span><span>Dim</span>
+          </div>
+          <div id="exceptionCalendarGrid" class="calendar-grid" role="grid" aria-label="Calendrier des exceptions"></div>
+          <div class="calendar-footer">
+            <div class="calendar-legend">
+              <span><i class="legend-dot legend-today"></i>Aujourd'hui</span>
+              <span><i class="legend-dot legend-off"></i>Jour OFF</span>
+              <span><i class="legend-dot legend-mode"></i>Mode spécial</span>
+              <span><i class="legend-dot legend-weekend"></i>Week-end</span>
+            </div>
+            <div class="calendar-range">
+              <label>Du <input id="calendarRangeStart" type="date"></label>
+              <label>au <input id="calendarRangeEnd" type="date"></label>
+              <button id="calendarApplyRange" class="secondary" type="button">Appliquer la période</button>
+            </div>
+          </div>
+        </div>
         <div id="exceptionList" class="exception-list"></div>
       </section>
     </section>
