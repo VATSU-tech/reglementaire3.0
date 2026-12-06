@@ -1,6 +1,8 @@
 
 #include <Arduino.h>
 #include <esp_task_wdt.h>
+#include <memory>
+#include <new>
 
 #include "../config/features.h"
 #include "modules/auth/auth.h"
@@ -66,10 +68,13 @@ void setup() {
   const bool storageReady = Storage::begin();
   Serial.printf("LittleFS: %s\n", storageReady ? "monte" : "indisponible");
 
-  static Schedule::Snapshot plan;
-  if (storageReady && Storage::load(plan)) {
-    Schedule::Validation validation;
-    Schedule::replaceSchedule(plan, validation);
+  {
+    std::unique_ptr<Schedule::Snapshot> plan(
+        new (std::nothrow) Schedule::Snapshot{});
+    if (plan && storageReady && Storage::load(*plan)) {
+      Schedule::Validation validation;
+      Schedule::replaceSchedule(*plan, validation);
+    }
   }
 
   logStartup("horloge RTC");
