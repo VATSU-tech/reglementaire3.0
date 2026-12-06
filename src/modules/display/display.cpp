@@ -9,6 +9,7 @@
 #include <stdio.h>
 
 #include "../../../config/pins.h"
+#include "../../../config/version.h"
 #include "../bell_engine/bell_engine.h"
 #include "../network/network.h"
 #include "../rtc_clock/rtc_clock.h"
@@ -133,7 +134,7 @@ uint16_t activeStatusColor() {
 void drawStatusBar() {
   Adafruit_GFX* gfx = drawingSurface();
   gfx->fillRect(0, 0, screenWidth, 17, UiTheme::panel);
-  drawText(5, 5, "VATSU 3.0", UiTheme::cyan);
+  drawText(5, 5, SCHOOL_NAME, UiTheme::cyan);
   gfx->drawFastHLine(4, 16, 152, UiTheme::border);
 
   const uint16_t rtcColor = activeStatusColor();
@@ -274,6 +275,49 @@ const Schedule::Event* findNextEvent(const Schedule::Snapshot& plan,
   return next;
 }
 
+const char* nextBellHeader(const DateTime& now, const DateTime& nextTime,
+                           uint16_t& color) {
+  const DateTime todayMidnight(now.year(), now.month(), now.day(), 0, 0, 0);
+  const DateTime nextMidnight(nextTime.year(), nextTime.month(), nextTime.day(),
+                              0, 0, 0);
+  const uint32_t dayDiff =
+      (nextMidnight.unixtime() - todayMidnight.unixtime()) / 86400UL;
+  if (dayDiff == 0) {
+    color = UiTheme::muted;
+    return "PROCHAINE";
+  }
+  color = UiTheme::amber;
+  if (dayDiff == 1) {
+    return "A DEMAIN";
+  }
+  const uint8_t todayDow = now.dayOfTheWeek();
+  const uint8_t nextDow = nextTime.dayOfTheWeek();
+  if (dayDiff <= 3 && (todayDow == 5 || todayDow == 6) && nextDow == 1) {
+    return "BON WEEKEND";
+  }
+  static const char* nextDayLabels[] = {
+      "A DIMANCHE", "A LUNDI", "A MARDI", "A MERCREDI",
+      "A JEUDI", "A VENDREDI", "A SAMEDI"};
+  if (dayDiff <= 7 && nextDow < 7) {
+    return nextDayLabels[nextDow];
+  }
+  return "PROCHAINE";
+}
+
+void drawNextBellMessage(const char* message, uint16_t color) {
+  const size_t length = strlen(message);
+  uint8_t textSize = 3;
+  while (textSize > 1 && length * 6U * textSize > 140U) {
+    --textSize;
+  }
+  const int16_t textWidth =
+      static_cast<int16_t>(length * 6U * textSize - textSize);
+  const int16_t textHeight = static_cast<int16_t>(8U * textSize);
+  const int16_t x = static_cast<int16_t>(4 + (152 - textWidth) / 2);
+  const int16_t y = static_cast<int16_t>(86 + (38 - textHeight) / 2);
+  drawText(x, y, message, color, textSize);
+}
+
 void drawDashboard(const DateTime& now) {
   Adafruit_GFX* gfx = drawingSurface();
   Schedule::getSnapshot(currentPlan);
@@ -326,37 +370,20 @@ void drawDashboard(const DateTime& now) {
 
   gfx->fillRoundRect(4, 86, 152, 38, 5, UiTheme::panel);
   gfx->drawRoundRect(4, 86, 152, 38, 5, UiTheme::border);
-  drawBellIcon(14, 99, UiTheme::cyan);
-  drawText(24, 90, "PROCHAINE", UiTheme::muted);
   if (!RtcClock::isAvailable()) {
-    drawText(9, 105, "Horloge absente", UiTheme::coral);
+    drawNextBellMessage("RTC ABSENTE", UiTheme::coral);
     return;
   }
   uint32_t nextEpoch;
   const Schedule::Event* next = findNextEvent(plan, now, nextEpoch);
   if (next == nullptr) {
-    drawText(9, 105, "Aucune sonnerie prevue", UiTheme::slate);
+    drawNextBellMessage("AUCUNE SONNERIE", UiTheme::slate);
     return;
   }
   const DateTime nextTime(nextEpoch);
-  char nextText[8];
-  snprintf(nextText, sizeof(nextText), "%02d:%02d",
-           nextTime.hour(), nextTime.minute());
-  drawText(111, 90, nextText, UiTheme::cyan);
-  drawFittedText(24, 103, 126, next->label, UiTheme::white);
-  const uint32_t remaining = nextEpoch - now.unixtime();
-  char countdown[20];
-  if (remaining >= 3600U) {
-    snprintf(countdown, sizeof(countdown), "dans %uh %02um",
-             static_cast<unsigned>(remaining / 3600U),
-             static_cast<unsigned>((remaining % 3600U) / 60U));
-  } else {
-    snprintf(countdown, sizeof(countdown), "dans %um %02us",
-             static_cast<unsigned>(remaining / 60U),
-             static_cast<unsigned>(remaining % 60U));
-  }
-  drawText(24, 114, countdown,
-           remaining < 600U ? UiTheme::amber : UiTheme::muted);
+  uint16_t headerColor = UiTheme::muted;
+  const char* header = nextBellHeader(now, nextTime, headerColor);
+  drawNextBellMessage(header, headerColor);
 }
 
 void drawTextView() {
