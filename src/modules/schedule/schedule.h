@@ -6,7 +6,7 @@ namespace Schedule {
 constexpr uint8_t sectionCount = 3;
 constexpr uint8_t allSections = UINT8_MAX;
 constexpr uint8_t maxEvents = 96;
-constexpr uint8_t maxExceptions = 24;
+constexpr uint8_t maxExceptions = 64;
 constexpr uint8_t maxModes = 24;
 constexpr uint8_t modeIdLength = 20;
 constexpr uint8_t labelMaxCharacters = 24;
