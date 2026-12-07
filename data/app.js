@@ -2,7 +2,17 @@ const $ = (selector) => document.querySelector(selector);
 const sectionNames = ["Maternelle", "Primaire", "Secondaire"];
 const weekdayNames = ["Lun", "Mar", "Mer", "Jeu", "Ven", "Sam", "Dim"];
 const weekdayNamesLong = ["Lundi", "Mardi", "Mercredi", "Jeudi", "Vendredi", "Samedi", "Dimanche"];
-const maxExceptions = 64;
+let limits = {
+  events: 96,
+  modes: 24,
+  exceptions: 64,
+  labelCharacters: 24,
+  modeIdCharacters: 19,
+  planningBytes: 32768,
+  passwordMinLength: 8,
+  passwordMaxLength: 64,
+  modeDurationDays: 7
+};
 const monthNames = [
   "janvier", "février", "mars", "avril", "mai", "juin",
   "juillet", "août", "septembre", "octobre", "novembre", "décembre"
@@ -67,8 +77,27 @@ function updateEditorMeta() {
   const quotas = $("#scheduleQuotas");
   if (quotas) {
     quotas.textContent =
-      `Sonneries ${planning.events.length}/96 · Modes ${scheduleData.scheduleModes.length}/24 · Exceptions ${planning.exceptions.length}/${maxExceptions}`;
+      `Sonneries ${planning.events.length}/${limits.events} · Modes ${scheduleData.scheduleModes.length}/${limits.modes} · Exceptions ${planning.exceptions.length}/${limits.exceptions}`;
   }
+}
+
+function applyClientLimits() {
+  for (const id of ["loginPassword", "currentPassword",
+                    "settingsCurrentPassword"]) {
+    $(`#${id}`).maxLength = limits.passwordMaxLength;
+  }
+  for (const id of ["newPassword", "confirmPassword",
+                    "settingsNewPassword", "settingsConfirmPassword"]) {
+    $(`#${id}`).minLength = limits.passwordMinLength;
+    $(`#${id}`).maxLength = limits.passwordMaxLength;
+  }
+  const passwordHint = $("#settingsNewPassword")?.closest("label");
+  if (passwordHint) {
+    passwordHint.firstChild.textContent =
+      `Nouveau mot de passe (${limits.passwordMinLength} à ${limits.passwordMaxLength} caractères)`;
+  }
+  $("#modeDurationWeek").textContent =
+    `${limits.modeDurationDays} jours`;
 }
 
 function markUnsaved() {
@@ -87,8 +116,9 @@ function isIntegerInRange(value, minimum, maximum) {
 function validateImportedPlanning(value) {
   if (!isRecord(value) || !Array.isArray(value.events) ||
       !Array.isArray(value.exceptions) || !Array.isArray(value.scheduleModes) ||
-      !Array.isArray(value.dayModes) || value.events.length > 96 ||
-      value.exceptions.length > maxExceptions || value.scheduleModes.length > 24 ||
+      !Array.isArray(value.dayModes) || value.events.length > limits.events ||
+      value.exceptions.length > limits.exceptions ||
+      value.scheduleModes.length > limits.modes ||
       value.dayModes.length > 21) {
     return false;
   }
@@ -193,7 +223,7 @@ function eventRow(event, index, modeId) {
     <label class="event-enabled"><input data-field="enabled" type="checkbox" ${event.enabled ? "checked" : ""}> Actif</label>
     <label>Heure<input data-field="time" type="time" value="${escapeHtml(event.time || "08:00")}" required></label>
     <label class="event-label">Nom de la sonnerie
-      <input data-field="label" type="text" maxlength="24" value="${escapeHtml(event.label || "")}" placeholder="Ex. Récréation">
+      <input data-field="label" type="text" maxlength="${limits.labelCharacters}" value="${escapeHtml(event.label || "")}" placeholder="Ex. Récréation">
     </label>
     <label>Motif<select data-field="pattern">
       <option value="0" ${Number(event.pattern) === 0 ? "selected" : ""}>Longue</option>
@@ -240,7 +270,7 @@ function renderModeEditor(section) {
     </div>
     <label>Nom du mode
       <input data-action="rename-mode" data-section="${section}" data-mode-id="${escapeHtml(selectedMode.id)}"
-             maxlength="24" value="${escapeHtml(selectedMode.name)}">
+             maxlength="${limits.labelCharacters}" value="${escapeHtml(selectedMode.name)}">
     </label>
     <div class="week-editor"><h4>Utiliser ce mode par défaut selon le jour</h4>
       <div class="weekday-assignments">${assignments}</div>
@@ -408,8 +438,8 @@ function setCalendarException(dateIso, section, silent, modeId, toggleIfSame) {
       }
     }
   }
-  if (planning.exceptions.length >= maxExceptions) {
-    toast(`La limite de ${maxExceptions} exceptions est atteinte.`);
+  if (planning.exceptions.length >= limits.exceptions) {
+    toast(`La limite de ${limits.exceptions} exceptions est atteinte.`);
     return false;
   }
   planning.exceptions.push({
@@ -496,8 +526,8 @@ function makeModeId(section, name) {
 }
 
 function addMode(section) {
-  if (scheduleData.scheduleModes.length >= 24) {
-    toast("La limite de 24 modes est atteinte.");
+  if (scheduleData.scheduleModes.length >= limits.modes) {
+    toast(`La limite de ${limits.modes} modes est atteinte.`);
     return;
   }
   const name = "Nouveau mode";
@@ -511,16 +541,16 @@ function addMode(section) {
 function duplicateMode(section) {
   const source = currentEditingMode(section);
   if (!source) return;
-  if (scheduleData.scheduleModes.length >= 24) {
-    toast("La limite de 24 modes est atteinte.");
+  if (scheduleData.scheduleModes.length >= limits.modes) {
+    toast(`La limite de ${limits.modes} modes est atteinte.`);
     return;
   }
-  const name = `${source.name} copie`.slice(0, 24);
+  const name = `${source.name} copie`.slice(0, limits.labelCharacters);
   const copy = { section, id: makeModeId(section, name), name };
   const sourceEvents = planning.events.filter((event) =>
     Number(event.section) === section && event.modeId === source.id);
-  if (planning.events.length + sourceEvents.length > 96) {
-    toast("La limite de 96 sonneries serait dépassée.");
+  if (planning.events.length + sourceEvents.length > limits.events) {
+    toast(`La limite de ${limits.events} sonneries serait dépassée.`);
     return;
   }
   scheduleData.scheduleModes.push(copy);
@@ -564,8 +594,8 @@ function deleteMode(section) {
 function addEvent(section) {
   const mode = currentEditingMode(section);
   if (!mode) return;
-  if (planning.events.length >= 96) {
-    toast("La limite de 96 sonneries est atteinte.");
+  if (planning.events.length >= limits.events) {
+    toast(`La limite de ${limits.events} sonneries est atteinte.`);
     return;
   }
   planning.events.push({
@@ -638,9 +668,9 @@ async function loadPlanning() {
 async function saveSchedule(path, successMessage) {
   for (const mode of scheduleData.scheduleModes) {
     const name = mode.name.trim();
-    if (!name || Array.from(name).length > 24 ||
-        !mode.id || mode.id.length > 19) {
-      toast("Chaque mode doit avoir un nom valide de 1 à 24 caractères.");
+    if (!name || Array.from(name).length > limits.labelCharacters ||
+        !mode.id || mode.id.length > limits.modeIdCharacters) {
+      toast(`Chaque mode doit avoir un nom valide de 1 à ${limits.labelCharacters} caractères.`);
       return;
     }
   }
@@ -649,8 +679,8 @@ async function saveSchedule(path, successMessage) {
       toast("Vérifiez l’heure de chaque sonnerie.");
       return;
     }
-    if (Array.from((event.label || "").trim()).length > 24) {
-      toast("Un nom de sonnerie dépasse 24 caractères.");
+    if (Array.from((event.label || "").trim()).length > limits.labelCharacters) {
+      toast(`Un nom de sonnerie dépasse ${limits.labelCharacters} caractères.`);
       return;
     }
   }
@@ -689,8 +719,8 @@ async function saveSchedule(path, successMessage) {
     dayModes: scheduleData.dayModes
   };
   const serialized = JSON.stringify(payload);
-  if (new TextEncoder().encode(serialized).length >= 32768) {
-    toast("Le planning dépasse la limite de 32 Ko. Réduisez son contenu avant l’enregistrement.");
+  if (new TextEncoder().encode(serialized).length >= limits.planningBytes) {
+    toast(`Le planning dépasse la limite de ${Math.floor(limits.planningBytes / 1024)} Ko.`);
     return;
   }
   try {
@@ -762,6 +792,10 @@ async function loadStatus() {
     api("/api/etat"),
     api("/api/mode")
   ]);
+  if (isRecord(data.limits)) {
+    limits = { ...limits, ...data.limits };
+    applyClientLimits();
+  }
   activeModes = active.modes || [];
   if ($("#modes").classList.contains("active")) {
     activeModes.forEach((mode, section) => {
@@ -994,8 +1028,8 @@ $("#scheduleModeGroups").addEventListener("click", (event) => {
 });
 
 $("#addException").addEventListener("click", () => {
-  if (planning.exceptions.length >= maxExceptions) {
-    toast(`La limite de ${maxExceptions} exceptions est atteinte.`);
+  if (planning.exceptions.length >= limits.exceptions) {
+    toast(`La limite de ${limits.exceptions} exceptions est atteinte.`);
     return;
   }
   const date = formatIsoDate(new Date());
@@ -1080,8 +1114,8 @@ $("#exportPlanning").addEventListener("click", () => {
     dayModes: scheduleData.dayModes
   };
   const serialized = JSON.stringify(planningExport);
-  if (new TextEncoder().encode(serialized).length >= 32768) {
-    toast("Le planning dépasse la limite de 32 Ko et ne peut pas être exporté.");
+  if (new TextEncoder().encode(serialized).length >= limits.planningBytes) {
+    toast(`Le planning dépasse la limite de ${Math.floor(limits.planningBytes / 1024)} Ko et ne peut pas être exporté.`);
     return;
   }
   downloadTextFile("planning-sonneries.json", serialized, "application/json");
@@ -1093,8 +1127,8 @@ $("#importPlanning").addEventListener("change", async (event) => {
   if (!file) return;
   try {
     const text = await file.text();
-    if (new TextEncoder().encode(text).length >= 32768) {
-      throw new Error("Le fichier dépasse la limite de 32 Ko.");
+    if (new TextEncoder().encode(text).length >= limits.planningBytes) {
+      throw new Error(`Le fichier dépasse la limite de ${Math.floor(limits.planningBytes / 1024)} Ko.`);
     }
     const imported = JSON.parse(text);
     if (!validateImportedPlanning(imported)) {
