@@ -7,6 +7,8 @@
 #include <freertos/FreeRTOS.h>
 #include <freertos/semphr.h>
 
+#include "../../../config/settings.h"
+
 namespace {
 Preferences authPreferences;
 char expectedHash[65] = {};
@@ -33,7 +35,8 @@ void hashPassword(const char* password, char output[65]) {
 }
 
 bool passwordMatchesLocked(const char* password) {
-  if (password == nullptr || strlen(password) > 64 ||
+  if (password == nullptr ||
+      strlen(password) > Settings::Auth::maxPasswordLength ||
       (blockedUntil != 0 &&
        static_cast<int32_t>(millis() - blockedUntil) < 0)) {
     return false;
@@ -44,9 +47,9 @@ bool passwordMatchesLocked(const char* password) {
     failedAttempts = 0;
     return true;
   }
-  if (++failedAttempts >= 5) {
+  if (++failedAttempts >= Settings::Auth::maxFailedAttempts) {
     failedAttempts = 0;
-    blockedUntil = millis() + 300000U;
+    blockedUntil = millis() + Settings::Auth::lockoutDurationMs;
   }
   return false;
 }
@@ -103,8 +106,10 @@ bool isAuthenticated(const char* token) {
 
 bool changePassword(const char* currentPassword, const char* newPassword) {
   if (authMutex == nullptr || currentPassword == nullptr ||
-      newPassword == nullptr || strlen(currentPassword) > 64 ||
-      strlen(newPassword) < 8 || strlen(newPassword) > 64) {
+      newPassword == nullptr ||
+      strlen(currentPassword) > Settings::Auth::maxPasswordLength ||
+      strlen(newPassword) < Settings::Auth::minPasswordLength ||
+      strlen(newPassword) > Settings::Auth::maxPasswordLength) {
     return false;
   }
   xSemaphoreTake(authMutex, portMAX_DELAY);
