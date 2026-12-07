@@ -3,13 +3,14 @@
 #include <Arduino.h>
 
 #include "../../../config/pins.h"
+#include "../../../config/settings.h"
 
 namespace {
 constexpr uint8_t buttonPins[] = {
     Pins::buttonPrevious, Pins::buttonNext, Pins::buttonOk};
-constexpr uint32_t debounceMs = 35;
-constexpr uint32_t longPressMs = 2000;
-constexpr uint8_t queueSize = 8;
+constexpr uint32_t debounceMs = Settings::Buttons::debounceMs;
+constexpr uint32_t longPressMs = Settings::Buttons::okLongPressMs;
+constexpr uint8_t queueSize = Settings::Buttons::eventQueueSize;
 
 struct ButtonState {
   bool stableDown;
