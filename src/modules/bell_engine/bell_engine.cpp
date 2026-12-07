@@ -7,6 +7,7 @@
 #include <freertos/FreeRTOS.h>
 #include <freertos/semphr.h>
 
+#include "../../../config/settings.h"
 #include "../buzzer/buzzer.h"
 #include "../relays/relays.h"
 #include "../rtc_clock/rtc_clock.h"
@@ -31,7 +32,6 @@ uint32_t lastFiredDate[Schedule::maxEvents] = {};
 uint32_t lastEventSignature[Schedule::maxEvents] = {};
 uint32_t lastManualAt = 0;
 bool hasManualRequest = false;
-constexpr uint32_t manualCooldownMs = 1000;
 Schedule::Snapshot currentPlan = {};
 SemaphoreHandle_t stateMutex = nullptr;
 
@@ -97,10 +97,13 @@ void activateBell(uint8_t section, Schedule::BellPattern pattern,
     bellActive = true;
     emergencyActive = false;
     relayStarted = now;
-    relayDuration = pattern == Schedule::BellPattern::Long
-                        ? 900U
-                        : pattern == Schedule::BellPattern::Double ? 680U
-                                                                   : 300U;
+    relayDuration =
+        pattern == Schedule::BellPattern::Long
+            ? Settings::Bell::longRelayMs
+            : pattern == Schedule::BellPattern::Double
+                  ? Settings::Bell::doublePulseMs * 2U +
+                        Settings::Bell::doublePauseMs
+                  : Settings::Bell::shortRelayMs;
     activePattern = pattern;
     simulationMode = simulate;
     relayEnabled = false;
@@ -173,17 +176,18 @@ void update(uint32_t now) {
   }
   if (bellActive) {
     if (activePattern == Schedule::BellPattern::Double) {
-      if (relayPhase == 0 && now - relayPhaseStarted >= 250U) {
+      if (relayPhase == 0 &&
+          now - relayPhaseStarted >= Settings::Bell::doublePulseMs) {
         setActiveRelays(false);
         relayPhase = 1;
         relayPhaseStarted = now;
       } else if (relayPhase == 1 &&
-                 now - relayPhaseStarted >= 180U) {
+                 now - relayPhaseStarted >= Settings::Bell::doublePauseMs) {
         setActiveRelays(true);
         relayPhase = 2;
         relayPhaseStarted = now;
       } else if (relayPhase == 2 &&
-                 now - relayPhaseStarted >= 250U) {
+                 now - relayPhaseStarted >= Settings::Bell::doublePulseMs) {
         deactivateRelay();
       }
     } else if (now - relayStarted >= relayDuration) {
@@ -301,7 +305,8 @@ bool requestManual(uint8_t sectionMask, Schedule::BellPattern pattern,
   }
   const uint32_t now = millis();
   if (bellActive ||
-      (hasManualRequest && now - lastManualAt < manualCooldownMs)) {
+      (hasManualRequest &&
+       now - lastManualAt < Settings::Bell::manualCooldownMs)) {
     xSemaphoreGive(stateMutex);
     return false;
   }
@@ -329,7 +334,7 @@ void requestEmergency(const char* source) {
   relayEnabled = true;
   bellActive = true;
   relayStarted = millis();
-  relayDuration = 3000;
+  relayDuration = Settings::Bell::emergencyRelayMs;
   Logger::modeChange("urgence", source != nullptr &&
                                       strcmp(source, "web") == 0
                                   ? "web"
