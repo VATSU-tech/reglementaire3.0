@@ -8,6 +8,7 @@
 #include <freertos/FreeRTOS.h>
 
 #include "../../../config/features.h"
+#include "../../../config/settings.h"
 
 namespace {
 Preferences preferences;
@@ -18,7 +19,8 @@ bool restartPending = false;
 uint32_t connectionStartedAt = 0;
 uint32_t restartAt = 0;
 char ipText[16] = "0.0.0.0";
-constexpr uint32_t connectionTimeoutMs = 10000;
+constexpr uint32_t connectionTimeoutMs =
+    Settings::Network::connectionTimeoutMs;
 portMUX_TYPE restartMux = portMUX_INITIALIZER_UNLOCKED;
 
 void formatIp(const IPAddress& address) {
@@ -84,7 +86,7 @@ void update() {
     return;
   }
   static uint32_t lastTry = 0;
-  if (millis() - lastTry >= 30000) {
+  if (millis() - lastTry >= Settings::Network::reconnectIntervalMs) {
     lastTry = millis();
     WiFi.reconnect();
     connecting = true;

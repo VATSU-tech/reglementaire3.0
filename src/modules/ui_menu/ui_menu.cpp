@@ -15,6 +15,7 @@
 #include "../schedule/schedule.h"
 #include "../storage/storage.h"
 #include "../../../config/version.h"
+#include "../../../config/settings.h"
 
 namespace {
 enum class State : uint8_t {
@@ -52,7 +53,7 @@ Preferences lockPreferences;
 Schedule::Snapshot currentPlan = {};
 Schedule::Snapshot rollbackPlan = {};
 
-constexpr uint32_t inactivityMs = 15000;
+constexpr uint32_t inactivityMs = Settings::Ui::inactivityTimeoutMs;
 const char* mainItems[] = {
     "Mode du jour", "Sonnerie manuelle", "Test", "Infos systeme", "Verrouillage"};
 const char* sectionNames[] = {"Maternelle", "Primaire", "Secondaire"};
@@ -60,8 +61,9 @@ const char* scopeNames[] = {
     "Maternelle", "Primaire", "Secondaire", "Plusieurs", "Toute l'ecole"};
 const char* modeChoices[] = {
     "Auto (selon le jour)", "Mode horaire", "Silence", "Manuel"};
+char durationWeekName[16] = {};
 const char* durationNames[] = {
-    "Aujourd'hui", "7 jours", "Jusqu'a annulation"};
+    "Aujourd'hui", durationWeekName, "Jusqu'a annulation"};
 
 void renderCurrentState();
 
@@ -213,7 +215,8 @@ uint32_t expirationForDuration() {
   const DateTime now = RtcClock::now();
   DateTime endOfDay(now.year(), now.month(), now.day(), 23, 59, 59);
   if (durationIndex == 1) {
-    const DateTime target = now + TimeSpan(7, 0, 0, 0);
+    const DateTime target =
+        now + TimeSpan(Settings::Ui::modeDurationDays, 0, 0, 0);
     endOfDay = DateTime(target.year(), target.month(), target.day(),
                         23, 59, 59);
   }
@@ -420,6 +423,8 @@ namespace UiMenu {
 void begin() {
   state = State::Home;
   lastActivity = 0;
+  snprintf(durationWeekName, sizeof(durationWeekName), "%u jours",
+           static_cast<unsigned>(Settings::Ui::modeDurationDays));
   lockPreferences.begin("menu", false);
   menuLocked = lockPreferences.getBool("locked", false);
   Display::setLocked(menuLocked);
@@ -661,6 +666,8 @@ void update() {
       continue;
     }
   }
-  if (Buttons::emergencyHeld(now, 3000)) BellEngine::requestEmergency();
+  if (Buttons::emergencyHeld(now, Settings::Buttons::emergencyHoldMs)) {
+    BellEngine::requestEmergency();
+  }
 }
 }  // namespace UiMenu

@@ -9,6 +9,7 @@
 #include <new>
 #include <stdio.h>
 
+#include "../../../config/settings.h"
 #include "../auth/auth.h"
 #include "../bell_engine/bell_engine.h"
 #include "../logger/logger.h"
@@ -374,10 +375,16 @@ void configureApi() {
         JsonDocument output;
         const char* currentPassword = input["currentPassword"] | "";
         const char* newPassword = input["newPassword"] | "";
-        if (strlen(currentPassword) > 64 || strlen(newPassword) < 8 ||
-            strlen(newPassword) > 64) {
+        if (strlen(currentPassword) > Settings::Auth::maxPasswordLength ||
+            strlen(newPassword) < Settings::Auth::minPasswordLength ||
+            strlen(newPassword) > Settings::Auth::maxPasswordLength) {
           output["ok"] = false;
-          output["error"] = "Le mot de passe doit contenir 8 a 64 caracteres";
+          char message[80];
+          snprintf(message, sizeof(message),
+                   "Le mot de passe doit contenir %u a %u caracteres",
+                   static_cast<unsigned>(Settings::Auth::minPasswordLength),
+                   static_cast<unsigned>(Settings::Auth::maxPasswordLength));
+          output["error"] = message;
           sendJson(request, output, 400);
           return;
         }
@@ -427,6 +434,16 @@ void configureApi() {
     document["ip"] = ip;
     document["rtc"] = RtcClock::isAvailable();
     document["rtcLowBattery"] = RtcClock::hasLowBattery();
+    JsonObject limits = document.createNestedObject("limits");
+    limits["events"] = Schedule::maxEvents;
+    limits["modes"] = Schedule::maxModes;
+    limits["exceptions"] = Schedule::maxExceptions;
+    limits["labelCharacters"] = Schedule::labelMaxCharacters;
+    limits["modeIdCharacters"] = Schedule::modeIdLength - 1U;
+    limits["planningBytes"] = Settings::Planning::jsonCapacityBytes;
+    limits["passwordMinLength"] = Settings::Auth::minPasswordLength;
+    limits["passwordMaxLength"] = Settings::Auth::maxPasswordLength;
+    limits["modeDurationDays"] = Settings::Ui::modeDurationDays;
     JsonArray modes = document.createNestedArray("modes");
     std::unique_ptr<Schedule::Snapshot> plan = getSnapshotForRequest(request);
     if (!plan) return;
@@ -674,7 +691,8 @@ void configureApi() {
         saveScheduleRequest(request, document);
       });
   planningHandler->setMethod(HTTP_POST);
-  planningHandler->setMaxContentLength(32768);
+  planningHandler->setMaxContentLength(
+      Settings::Planning::jsonCapacityBytes);
   server.addHandler(planningHandler);
 
   server.on("/api/modes-horaires", HTTP_GET, [](AsyncWebServerRequest* request) {
@@ -710,7 +728,8 @@ void configureApi() {
         saveScheduleRequest(request, document);
       });
   scheduleModesHandler->setMethod(HTTP_POST);
-  scheduleModesHandler->setMaxContentLength(32768);
+  scheduleModesHandler->setMaxContentLength(
+      Settings::Planning::jsonCapacityBytes);
   server.addHandler(scheduleModesHandler);
 
   server.on("/api/mode", HTTP_GET, [](AsyncWebServerRequest* request) {
@@ -774,7 +793,7 @@ void configureApi() {
               if (limitedDuration) {
                 const DateTime now = RtcClock::now();
                 const DateTime target = strcmp(duration, "week") == 0
-                    ? now + TimeSpan(7, 0, 0, 0)
+                    ? now + TimeSpan(Settings::Ui::modeDurationDays, 0, 0, 0)
                     : now;
                 expiresAt = DateTime(target.year(), target.month(),
                                      target.day(), 23, 59, 59)

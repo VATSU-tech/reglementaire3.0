@@ -5,6 +5,7 @@
 #include <freertos/semphr.h>
 
 #include "../../../config/pins.h"
+#include "../../../config/settings.h"
 
 namespace {
 struct ToneStep {
@@ -12,7 +13,13 @@ struct ToneStep {
   uint16_t duration;
 };
 
-ToneStep steps[8];
+static_assert(Settings::Buzzer::emergencyToneCount > 0,
+              "Le motif d'urgence doit contenir au moins un bip.");
+constexpr uint8_t emergencyStepCapacity =
+    Settings::Buzzer::emergencyToneCount * 2U - 1U;
+constexpr uint8_t stepCapacity =
+    emergencyStepCapacity > 3 ? emergencyStepCapacity : 3;
+ToneStep steps[stepCapacity];
 uint8_t stepCount = 0;
 uint8_t stepIndex = 0;
 uint32_t stepStarted = 0;
@@ -34,28 +41,43 @@ void play(Pattern pattern) {
   stepIndex = 0;
   switch (pattern) {
     case Pattern::Confirm:
-      steps[stepCount++] = {1800, 90};
+      steps[stepCount++] = {Settings::Buzzer::confirmationFrequencyHz,
+                            Settings::Buzzer::confirmationDurationMs};
       break;
     case Pattern::Error:
-      steps[stepCount++] = {500, 140};
-      steps[stepCount++] = {0, 70};
-      steps[stepCount++] = {500, 140};
+      steps[stepCount++] = {Settings::Buzzer::errorFrequencyHz,
+                            Settings::Buzzer::errorToneMs};
+      steps[stepCount++] = {0, Settings::Buzzer::errorPauseMs};
+      steps[stepCount++] = {Settings::Buzzer::errorFrequencyHz,
+                            Settings::Buzzer::errorToneMs};
       break;
     case Pattern::BellShort:
-      steps[stepCount++] = {1300, 250};
+      steps[stepCount++] = {Settings::Buzzer::shortFrequencyHz,
+                            Settings::Buzzer::shortDurationMs};
       break;
     case Pattern::BellLong:
-      steps[stepCount++] = {1300, 900};
+      steps[stepCount++] = {Settings::Buzzer::longFrequencyHz,
+                            Settings::Buzzer::longDurationMs};
       break;
     case Pattern::BellDouble:
-      steps[stepCount++] = {1300, 250};
-      steps[stepCount++] = {0, 180};
-      steps[stepCount++] = {1300, 250};
+      steps[stepCount++] = {Settings::Buzzer::doubleFrequencyHz,
+                            Settings::Buzzer::doublePulseMs};
+      steps[stepCount++] = {0, Settings::Buzzer::doublePauseMs};
+      steps[stepCount++] = {Settings::Buzzer::doubleFrequencyHz,
+                            Settings::Buzzer::doublePulseMs};
       break;
     case Pattern::Emergency:
-      for (uint8_t index = 0; index < 4; ++index) {
-        steps[stepCount++] = {static_cast<uint16_t>(index % 2 == 0 ? 1900 : 700), 180};
-        if (index < 3) steps[stepCount++] = {0, 80};
+      for (uint8_t index = 0;
+           index < Settings::Buzzer::emergencyToneCount; ++index) {
+        steps[stepCount++] = {
+            static_cast<uint16_t>(
+                index % 2 == 0
+                    ? Settings::Buzzer::emergencyHighFrequencyHz
+                    : Settings::Buzzer::emergencyLowFrequencyHz),
+            Settings::Buzzer::emergencyToneMs};
+        if (index + 1U < Settings::Buzzer::emergencyToneCount) {
+          steps[stepCount++] = {0, Settings::Buzzer::emergencyPauseMs};
+        }
       }
       break;
   }

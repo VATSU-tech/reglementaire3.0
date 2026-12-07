@@ -3,6 +3,7 @@
 #include <Arduino.h>
 
 #include "../../../config/pins.h"
+#include "../../../config/settings.h"
 
 namespace {
 bool readyState = false;
@@ -41,7 +42,7 @@ void update(uint32_t now) {
     digitalWrite(Pins::ledYellow, LOW);
     return;
   }
-  if (now - lastBlink >= 500) {
+  if (now - lastBlink >= Settings::Led::blinkIntervalMs) {
     lastBlink = now;
     yellowOn = !yellowOn;
     digitalWrite(Pins::ledYellow, yellowOn ? HIGH : LOW);

@@ -2,14 +2,17 @@
 
 #include <stdint.h>
 
+#include "../../../config/settings.h"
+
 namespace Schedule {
 constexpr uint8_t sectionCount = 3;
 constexpr uint8_t allSections = UINT8_MAX;
-constexpr uint8_t maxEvents = 96;
-constexpr uint8_t maxExceptions = 64;
-constexpr uint8_t maxModes = 24;
-constexpr uint8_t modeIdLength = 20;
-constexpr uint8_t labelMaxCharacters = 24;
+constexpr uint8_t maxEvents = Settings::Planning::maxEvents;
+constexpr uint8_t maxExceptions = Settings::Planning::maxExceptions;
+constexpr uint8_t maxModes = Settings::Planning::maxModes;
+constexpr uint8_t modeIdLength = Settings::Planning::modeIdLength;
+constexpr uint8_t labelMaxCharacters =
+    Settings::Planning::labelMaxCharacters;
 constexpr uint8_t labelLength = labelMaxCharacters * 2 + 1;
 
 enum class Mode : uint8_t { Normal, Custom, Silence, Manual };

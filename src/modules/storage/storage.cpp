@@ -7,10 +7,12 @@
 #include <stdint.h>
 #include <stdio.h>
 
+#include "../../../config/settings.h"
+
 namespace {
 constexpr char primaryPath[] = "/planning.json";
 constexpr char backupPath[] = "/planning.bak";
-constexpr size_t jsonCapacity = 32768;
+constexpr size_t jsonCapacity = Settings::Planning::jsonCapacityBytes;
 bool filesystemReady = false;
 
 void addLegacyScheduleMode(Schedule::Snapshot& snapshot, uint8_t section,

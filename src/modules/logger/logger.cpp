@@ -5,11 +5,12 @@
 #include <freertos/FreeRTOS.h>
 #include <freertos/semphr.h>
 
+#include "../../../config/settings.h"
 #include "../rtc_clock/rtc_clock.h"
 
 namespace {
-constexpr size_t entryCount = 64;
-constexpr size_t entrySize = 180;
+constexpr size_t entryCount = Settings::Logger::entryCount;
+constexpr size_t entrySize = Settings::Logger::entrySize;
 char entries[entryCount][entrySize];
 size_t nextEntry = 0;
 size_t usedEntries = 0;

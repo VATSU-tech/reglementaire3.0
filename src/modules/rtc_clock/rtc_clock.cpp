@@ -6,6 +6,7 @@
 #include <freertos/semphr.h>
 
 #include "../../../config/pins.h"
+#include "../../../config/settings.h"
 
 namespace {
 RTC_DS3231 clockDevice;
@@ -73,7 +74,8 @@ bool begin() {
 bool update() {
   if (clockMutex == nullptr) return false;
   xSemaphoreTake(clockMutex, portMAX_DELAY);
-  if (!available || millis() - lastRead < 250) {
+  if (!available ||
+      millis() - lastRead < Settings::Rtc::refreshIntervalMs) {
     const bool ready = available;
     xSemaphoreGive(clockMutex);
     return ready;

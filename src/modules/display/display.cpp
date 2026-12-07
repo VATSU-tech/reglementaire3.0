@@ -9,6 +9,7 @@
 #include <stdio.h>
 
 #include "../../../config/pins.h"
+#include "../../../config/settings.h"
 #include "../../../config/version.h"
 #include "../bell_engine/bell_engine.h"
 #include "../network/network.h"
@@ -21,8 +22,8 @@ constexpr int16_t screenWidth = 160;
 constexpr int16_t screenHeight = 128;
 constexpr uint8_t maxListItems = Schedule::maxModes;
 constexpr size_t listItemLength = Schedule::labelLength;
-constexpr uint16_t redrawIntervalMs = 1000;
-constexpr uint16_t toastDurationMs = 1500;
+constexpr uint16_t redrawIntervalMs = Settings::Ui::displayRefreshMs;
+constexpr uint16_t toastDurationMs = Settings::Ui::toastDurationMs;
 
 enum class View : uint8_t { Home, Text, List, Pin };
 
