@@ -83,11 +83,11 @@ function updateEditorMeta() {
 
 function applyClientLimits() {
   for (const id of ["loginPassword", "currentPassword",
-                    "settingsCurrentPassword"]) {
+    "settingsCurrentPassword"]) {
     $(`#${id}`).maxLength = limits.passwordMaxLength;
   }
   for (const id of ["newPassword", "confirmPassword",
-                    "settingsNewPassword", "settingsConfirmPassword"]) {
+    "settingsNewPassword", "settingsConfirmPassword"]) {
     $(`#${id}`).minLength = limits.passwordMinLength;
     $(`#${id}`).maxLength = limits.passwordMaxLength;
   }
@@ -115,11 +115,11 @@ function isIntegerInRange(value, minimum, maximum) {
 
 function validateImportedPlanning(value) {
   if (!isRecord(value) || !Array.isArray(value.events) ||
-      !Array.isArray(value.exceptions) || !Array.isArray(value.scheduleModes) ||
-      !Array.isArray(value.dayModes) || value.events.length > limits.events ||
-      value.exceptions.length > limits.exceptions ||
-      value.scheduleModes.length > limits.modes ||
-      value.dayModes.length > 21) {
+    !Array.isArray(value.exceptions) || !Array.isArray(value.scheduleModes) ||
+    !Array.isArray(value.dayModes) || value.events.length > limits.events ||
+    value.exceptions.length > limits.exceptions ||
+    value.scheduleModes.length > limits.modes ||
+    value.dayModes.length > 21) {
     return false;
   }
   const validEvents = value.events.every((item) =>
@@ -155,7 +155,7 @@ async function api(path, options = {}) {
   const response = await fetch(path, { ...options, headers: headers() });
   const data = await response.json().catch(() => ({}));
   if (response.status === 401 && path !== "/api/auth/login" &&
-      !(path === "/api/auth/change-password" && forcedPasswordChange)) {
+    !(path === "/api/auth/change-password" && forcedPasswordChange)) {
     token = "";
     sessionStorage.removeItem("authToken");
     showLogin("Votre session a expiré. Connectez-vous de nouveau.");
@@ -235,8 +235,8 @@ function eventRow(event, index, modeId) {
     </select></label>
     <button class="remove" data-action="remove-event" type="button">Supprimer</button>
     <fieldset class="event-days"><legend>Jours</legend>${weekdayNames.map((day, weekday) =>
-      `<label title="${weekdayNamesLong[weekday]}"><input data-field="day" type="checkbox" value="${weekday}" ${days & (1 << weekday) ? "checked" : ""}>${day}</label>`
-    ).join("")}</fieldset>
+    `<label title="${weekdayNamesLong[weekday]}"><input data-field="day" type="checkbox" value="${weekday}" ${days & (1 << weekday) ? "checked" : ""}>${day}</label>`
+  ).join("")}</fieldset>
   </article>`;
 }
 
@@ -278,8 +278,8 @@ function renderModeEditor(section) {
     <div class="mode-events">
       <h4>Sonneries de « ${escapeHtml(selectedMode.name)} » <span class="event-count">${events.length}</span></h4>
       <div class="event-list">${events.length
-        ? events.map(({ event, index }) => eventRow(event, index, selectedMode.id)).join("")
-        : `<p class="empty-state">Aucune sonnerie définie dans ce mode.</p>`}
+      ? events.map(({ event, index }) => eventRow(event, index, selectedMode.id)).join("")
+      : `<p class="empty-state">Aucune sonnerie définie dans ce mode.</p>`}
       </div>
       <button class="secondary" data-action="add-event" data-section="${section}" type="button">Ajouter une sonnerie à ce mode</button>
     </div>
@@ -496,8 +496,8 @@ function renderExceptions() {
         <select data-exception-field="section">
           <option value="255" ${section === 255 ? "selected" : ""}>Toute l'école</option>
           ${sectionNames.map((name, value) =>
-            `<option value="${value}" ${section === value ? "selected" : ""}>${name}</option>`
-          ).join("")}
+      `<option value="${value}" ${section === value ? "selected" : ""}>${name}</option>`
+    ).join("")}
         </select>
       </label>
       <label class="event-enabled"><input data-exception-field="silent" type="checkbox" ${exception.silent ? "checked" : ""}> Journée silencieuse</label>
@@ -669,7 +669,7 @@ async function saveSchedule(path, successMessage) {
   for (const mode of scheduleData.scheduleModes) {
     const name = mode.name.trim();
     if (!name || Array.from(name).length > limits.labelCharacters ||
-        !mode.id || mode.id.length > limits.modeIdCharacters) {
+      !mode.id || mode.id.length > limits.modeIdCharacters) {
       toast(`Chaque mode doit avoir un nom valide de 1 à ${limits.labelCharacters} caractères.`);
       return;
     }
@@ -692,8 +692,8 @@ async function saveSchedule(path, successMessage) {
     const dateParts = exception.date.split("-").map(Number);
     const parsedDate = new Date(Date.UTC(dateParts[0], dateParts[1] - 1, dateParts[2]));
     if (parsedDate.getUTCFullYear() !== dateParts[0] ||
-        parsedDate.getUTCMonth() !== dateParts[1] - 1 ||
-        parsedDate.getUTCDate() !== dateParts[2]) {
+      parsedDate.getUTCMonth() !== dateParts[1] - 1 ||
+      parsedDate.getUTCDate() !== dateParts[2]) {
       toast("Une exception contient une date invalide.");
       return;
     }
@@ -814,11 +814,11 @@ async function loadStatus() {
     <div><dt>Connexion réseau</dt><dd>${data.apMode ? "Point d’accès" : data.connected ? "Connecté" : "Déconnecté"}</dd></div>
     <div><dt>RTC</dt><dd>${data.rtc ? "Disponible" : "Absent"}</dd></div>
     ${activeModes.map((current, index) => {
-      const expiry = Number(current.expiresAt) > 0
-        ? `<small>Jusqu’au ${escapeHtml(formatRtcLocalEpoch(current.expiresAt))}</small>`
-        : "";
-      return `<div><dt>${sectionNames[index]}</dt><dd>${escapeHtml(modeLabelForSection(current, index))}${expiry}</dd></div>`;
-    }).join("")}
+    const expiry = Number(current.expiresAt) > 0
+      ? `<small>Jusqu’au ${escapeHtml(formatRtcLocalEpoch(current.expiresAt))}</small>`
+      : "";
+    return `<div><dt>${sectionNames[index]}</dt><dd>${escapeHtml(modeLabelForSection(current, index))}${expiry}</dd></div>`;
+  }).join("")}
     ${data.nextBell?.available
       ? `<div class="next-bell"><dt>Prochaine sonnerie</dt><dd>${escapeHtml(data.nextBell.label)} · ${escapeHtml(sectionNames[Number(data.nextBell.section)] || "Institution")}<small>${escapeHtml(formatRtcLocalDateTime(data.nextBell.localDateTime))}</small></dd></div>`
       : `<div class="next-bell"><dt>Prochaine sonnerie</dt><dd>${data.rtc ? "Aucune prévue" : "RTC indisponible"}</dd></div>`}`;
@@ -860,6 +860,26 @@ async function loadNetworkSettings() {
       : "Wi-Fi non connecté.";
 }
 
+async function loadBellSettings() {
+  const response = await api("/api/parametres/sonneries");
+  const form = $("#bellTimingForm");
+  for (const input of form.querySelectorAll("[data-bell-timing]")) {
+    const key = input.dataset.bellTiming;
+    const milliseconds = Number(response.timings?.[key]);
+    const minimum = Number(response.limits?.[`${key}Min`]);
+    const maximum = Number(response.limits?.[`${key}Max`]);
+    if (![milliseconds, minimum, maximum].every(Number.isFinite)) {
+      throw new Error("Réglages de sonnerie reçus dans un format invalide.");
+    }
+    input.value = (milliseconds / 1000).toFixed(2);
+    input.min = (minimum / 1000).toString();
+    input.max = (maximum / 1000).toString();
+  }
+  $("#bellTimingStatus").textContent =
+    "Réglages enregistrés sur cet appareil. Les prochains déclenchements les utiliseront.";
+  $("#bellTimingError").textContent = "";
+}
+
 async function loadRtc() {
   const rtc = await api("/api/rtc");
   $("#rtcError").textContent = "";
@@ -897,7 +917,7 @@ function renderJournal() {
     entry.toLocaleLowerCase("fr").includes(filter));
   $("#journalEntries").innerHTML = filtered.map((entry) =>
     `<div>${escapeHtml(entry)}</div>`).join("") ||
-      `<p class="empty-state">${filter ? "Aucune entrée ne correspond à ce filtre." : "Le journal est vide."}</p>`;
+    `<p class="empty-state">${filter ? "Aucune entrée ne correspond à ce filtre." : "Le journal est vide."}</p>`;
 }
 
 async function loadJournal() {
@@ -934,6 +954,10 @@ document.querySelectorAll(".tab").forEach((tab) => tab.addEventListener("click",
   if (tab.dataset.view === "journal") loadJournal().catch((error) => toast(error.message));
   if (tab.dataset.view === "settings") {
     loadNetworkSettings().catch((error) => toast(error.message));
+    loadBellSettings().catch((error) => {
+      $("#bellTimingStatus").textContent = "Impossible de charger les durées.";
+      $("#bellTimingError").textContent = error.message;
+    });
   }
   if (tab.dataset.view === "scheduleModes") renderModesEditor();
 }));
@@ -1271,7 +1295,7 @@ $("#manualRtcForm").addEventListener("submit", async (event) => {
   const rawTime = $("#rtcTime").value;
   const time = rawTime.length === 5 ? `${rawTime}:00` : rawTime;
   if (!/^\d{4}-\d{2}-\d{2}$/.test(date) ||
-      !/^(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d$/.test(time)) {
+    !/^(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d$/.test(time)) {
     $("#rtcError").textContent = "Saisissez une date et une heure valides.";
     return;
   }
@@ -1296,7 +1320,7 @@ $("#exportJournalTxt").addEventListener("click", () => {
 
 $("#exportJournalCsv").addEventListener("click", () => {
   const rows = [["Horodatage", "Catégorie", "Détail"],
-    ...journalEntries.map(journalColumns)];
+  ...journalEntries.map(journalColumns)];
   const csv = `\uFEFF${rows.map((row) => row.map(csvCell).join(";")).join("\r\n")}`;
   downloadTextFile("journal-sonneries.csv", csv, "text/csv;charset=utf-8");
 });
@@ -1338,6 +1362,44 @@ $("#wifiForm").addEventListener("submit", async (event) => {
     $("#wifiSettingsError").textContent = error.message;
   } finally {
     button.disabled = false;
+  }
+});
+
+$("#bellTimingForm").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const form = event.currentTarget;
+  const button = form.querySelector('button[type="submit"]');
+  const timings = {};
+  for (const input of form.querySelectorAll("[data-bell-timing]")) {
+    const seconds = Number(input.value);
+    if (!Number.isFinite(seconds) || seconds <= 0) {
+      $("#bellTimingError").textContent =
+        "Saisissez une durée valide en secondes pour chaque réglage.";
+      input.focus();
+      return;
+    }
+    timings[input.dataset.bellTiming] = Math.round(seconds * 1000);
+  }
+
+  $("#bellTimingError").textContent = "";
+  $("#bellTimingStatus").textContent = "Enregistrement des durées…";
+  button.disabled = true;
+  button.setAttribute("aria-busy", "true");
+  button.textContent = "Enregistrement…";
+  try {
+    await api("/api/parametres/sonneries", {
+      method: "POST",
+      body: JSON.stringify(timings)
+    });
+    await loadBellSettings();
+    toast("Durées des sonneries enregistrées.");
+  } catch (error) {
+    $("#bellTimingStatus").textContent = "Les durées n’ont pas été modifiées.";
+    $("#bellTimingError").textContent = error.message;
+  } finally {
+    button.disabled = false;
+    button.removeAttribute("aria-busy");
+    button.textContent = "Enregistrer les durées";
   }
 });
 
