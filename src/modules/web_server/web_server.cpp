@@ -12,6 +12,7 @@
 #include "../../../config/settings.h"
 #include "../auth/auth.h"
 #include "../bell_engine/bell_engine.h"
+#include "../device_settings/device_settings.h"
 #include "../logger/logger.h"
 #include "../network/network.h"
 #include "../rtc_clock/rtc_clock.h"
@@ -476,6 +477,88 @@ void configureApi() {
     }
     sendJson(request, document);
   });
+
+  server.on("/api/parametres/sonneries", HTTP_GET,
+            [](AsyncWebServerRequest* request) {
+              if (!authenticated(request)) {
+                request->send(401, "application/json",
+                              "{\"ok\":false,\"error\":\"Authentification requise\"}");
+                return;
+              }
+              DeviceSettings::BellTimings timings = {};
+              if (!DeviceSettings::getBellTimings(timings)) {
+                request->send(503, "application/json",
+                              "{\"ok\":false,\"error\":\"Reglages non initialises\"}");
+                return;
+              }
+              const DeviceSettings::BellTimingLimits limits =
+                  DeviceSettings::getBellTimingLimits();
+              JsonDocument document;
+              JsonObject values = document.createNestedObject("timings");
+              values["shortRelayMs"] = timings.shortRelayMs;
+              values["longRelayMs"] = timings.longRelayMs;
+              values["doublePulseMs"] = timings.doublePulseMs;
+              values["doublePauseMs"] = timings.doublePauseMs;
+              values["emergencyRelayMs"] = timings.emergencyRelayMs;
+              values["manualCooldownMs"] = timings.manualCooldownMs;
+              JsonObject bounds = document.createNestedObject("limits");
+              bounds["shortRelayMsMin"] = limits.shortRelayMinMs;
+              bounds["shortRelayMsMax"] = limits.shortRelayMaxMs;
+              bounds["longRelayMsMin"] = limits.longRelayMinMs;
+              bounds["longRelayMsMax"] = limits.longRelayMaxMs;
+              bounds["doublePulseMsMin"] = limits.doublePulseMinMs;
+              bounds["doublePulseMsMax"] = limits.doublePulseMaxMs;
+              bounds["doublePauseMsMin"] = limits.doublePauseMinMs;
+              bounds["doublePauseMsMax"] = limits.doublePauseMaxMs;
+              bounds["emergencyRelayMsMin"] = limits.emergencyRelayMinMs;
+              bounds["emergencyRelayMsMax"] = limits.emergencyRelayMaxMs;
+              bounds["manualCooldownMsMin"] = limits.manualCooldownMinMs;
+              bounds["manualCooldownMsMax"] = limits.manualCooldownMaxMs;
+              sendJson(request, document);
+            });
+
+  auto* bellSettingsHandler = new AsyncCallbackJsonWebHandler(
+      "/api/parametres/sonneries",
+      [](AsyncWebServerRequest* request, JsonVariant& input) {
+        if (!authenticated(request)) {
+          request->send(401, "application/json",
+                        "{\"ok\":false,\"error\":\"Authentification requise\"}");
+          return;
+        }
+        static const char* const fields[] = {
+            "shortRelayMs", "longRelayMs", "doublePulseMs",
+            "doublePauseMs", "emergencyRelayMs", "manualCooldownMs"};
+        for (const char* field : fields) {
+          if (!input[field].is<uint32_t>()) {
+            request->send(400, "application/json",
+                          "{\"ok\":false,\"error\":\"Tous les reglages doivent etre des durees entieres en millisecondes\"}");
+            return;
+          }
+        }
+        DeviceSettings::BellTimings timings = {
+            input["shortRelayMs"].as<uint32_t>(),
+            input["longRelayMs"].as<uint32_t>(),
+            input["doublePulseMs"].as<uint32_t>(),
+            input["doublePauseMs"].as<uint32_t>(),
+            input["emergencyRelayMs"].as<uint32_t>(),
+            input["manualCooldownMs"].as<uint32_t>()};
+        if (!DeviceSettings::isValid(timings)) {
+          request->send(400, "application/json",
+                        "{\"ok\":false,\"error\":\"Une duree est hors limites; consultez les valeurs min/max du formulaire\"}");
+          return;
+        }
+        if (!DeviceSettings::setBellTimings(timings)) {
+          request->send(500, "application/json",
+                        "{\"ok\":false,\"error\":\"Enregistrement des reglages de sonnerie impossible\"}");
+          return;
+        }
+        Logger::add("configuration",
+                    "Durees des sonneries modifiees depuis le Web");
+        request->send(200, "application/json", "{\"ok\":true}");
+      });
+  bellSettingsHandler->setMethod(HTTP_POST);
+  bellSettingsHandler->setMaxContentLength(256);
+  server.addHandler(bellSettingsHandler);
 
   server.on("/api/network/config", HTTP_GET,
             [](AsyncWebServerRequest* request) {
