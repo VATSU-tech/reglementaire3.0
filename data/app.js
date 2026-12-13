@@ -276,12 +276,12 @@ function renderModeEditor(section) {
       <div class="weekday-assignments">${assignments}</div>
     </div>
     <div class="mode-events">
-      <h4>Sonneries de « ${escapeHtml(selectedMode.name)} » <span class="event-count">${events.length}</span></h4>
+      <h4>Sonneries du mode ${escapeHtml(selectedMode.name)}  <span class="event-count">${events.length}</span></h4>
       <div class="event-list">${events.length
       ? events.map(({ event, index }) => eventRow(event, index, selectedMode.id)).join("")
       : `<p class="empty-state">Aucune sonnerie définie dans ce mode.</p>`}
       </div>
-      <button class="secondary" data-action="add-event" data-section="${section}" type="button">Ajouter une sonnerie à ce mode</button>
+      <button class="secondary" data-action="add-event" data-section="${section}" type="button">Ajouter une sonnerie au mode ${escapeHtml(selectedMode.name)}</button>
     </div>
   </div>`;
 }
@@ -860,26 +860,6 @@ async function loadNetworkSettings() {
       : "Wi-Fi non connecté.";
 }
 
-async function loadBellSettings() {
-  const response = await api("/api/parametres/sonneries");
-  const form = $("#bellTimingForm");
-  for (const input of form.querySelectorAll("[data-bell-timing]")) {
-    const key = input.dataset.bellTiming;
-    const milliseconds = Number(response.timings?.[key]);
-    const minimum = Number(response.limits?.[`${key}Min`]);
-    const maximum = Number(response.limits?.[`${key}Max`]);
-    if (![milliseconds, minimum, maximum].every(Number.isFinite)) {
-      throw new Error("Réglages de sonnerie reçus dans un format invalide.");
-    }
-    input.value = (milliseconds / 1000).toFixed(2);
-    input.min = (minimum / 1000).toString();
-    input.max = (maximum / 1000).toString();
-  }
-  $("#bellTimingStatus").textContent =
-    "Réglages enregistrés sur cet appareil. Les prochains déclenchements les utiliseront.";
-  $("#bellTimingError").textContent = "";
-}
-
 async function loadRtc() {
   const rtc = await api("/api/rtc");
   $("#rtcError").textContent = "";
@@ -954,10 +934,6 @@ document.querySelectorAll(".tab").forEach((tab) => tab.addEventListener("click",
   if (tab.dataset.view === "journal") loadJournal().catch((error) => toast(error.message));
   if (tab.dataset.view === "settings") {
     loadNetworkSettings().catch((error) => toast(error.message));
-    loadBellSettings().catch((error) => {
-      $("#bellTimingStatus").textContent = "Impossible de charger les durées.";
-      $("#bellTimingError").textContent = error.message;
-    });
   }
   if (tab.dataset.view === "scheduleModes") renderModesEditor();
 }));
@@ -1362,44 +1338,6 @@ $("#wifiForm").addEventListener("submit", async (event) => {
     $("#wifiSettingsError").textContent = error.message;
   } finally {
     button.disabled = false;
-  }
-});
-
-$("#bellTimingForm").addEventListener("submit", async (event) => {
-  event.preventDefault();
-  const form = event.currentTarget;
-  const button = form.querySelector('button[type="submit"]');
-  const timings = {};
-  for (const input of form.querySelectorAll("[data-bell-timing]")) {
-    const seconds = Number(input.value);
-    if (!Number.isFinite(seconds) || seconds <= 0) {
-      $("#bellTimingError").textContent =
-        "Saisissez une durée valide en secondes pour chaque réglage.";
-      input.focus();
-      return;
-    }
-    timings[input.dataset.bellTiming] = Math.round(seconds * 1000);
-  }
-
-  $("#bellTimingError").textContent = "";
-  $("#bellTimingStatus").textContent = "Enregistrement des durées…";
-  button.disabled = true;
-  button.setAttribute("aria-busy", "true");
-  button.textContent = "Enregistrement…";
-  try {
-    await api("/api/parametres/sonneries", {
-      method: "POST",
-      body: JSON.stringify(timings)
-    });
-    await loadBellSettings();
-    toast("Durées des sonneries enregistrées.");
-  } catch (error) {
-    $("#bellTimingStatus").textContent = "Les durées n’ont pas été modifiées.";
-    $("#bellTimingError").textContent = error.message;
-  } finally {
-    button.disabled = false;
-    button.removeAttribute("aria-busy");
-    button.textContent = "Enregistrer les durées";
   }
 });
 
