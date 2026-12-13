@@ -10,6 +10,7 @@
 #include "modules/buttons/buttons.h"
 #include "modules/buzzer/buzzer.h"
 #include "modules/display/display.h"
+#include "modules/device_settings/device_settings.h"
 #include "modules/leds/leds.h"
 #include "modules/logger/logger.h"
 #include "modules/network/network.h"
@@ -63,6 +64,7 @@ void setup() {
   logStartup("planning et journal");
   Schedule::begin();
   Logger::begin();
+  DeviceSettings::begin();
   logStartup("authentification et stockage");
   Auth::begin();
   const bool storageReady = Storage::begin();
