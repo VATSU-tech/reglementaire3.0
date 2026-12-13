@@ -6,6 +6,7 @@
 
 #include "../../../config/pins.h"
 #include "../../../config/settings.h"
+#include "../device_settings/device_settings.h"
 
 namespace {
 struct ToneStep {
@@ -36,6 +37,14 @@ void begin() {
 
 void play(Pattern pattern) {
   if (buzzerMutex == nullptr) return;
+  DeviceSettings::BellTimings timings = {
+      Settings::Bell::shortRelayMs,
+      Settings::Bell::longRelayMs,
+      Settings::Bell::doublePulseMs,
+      Settings::Bell::doublePauseMs,
+      Settings::Bell::emergencyRelayMs,
+      Settings::Bell::manualCooldownMs};
+  DeviceSettings::getBellTimings(timings);
   xSemaphoreTake(buzzerMutex, portMAX_DELAY);
   stepCount = 0;
   stepIndex = 0;
@@ -53,18 +62,19 @@ void play(Pattern pattern) {
       break;
     case Pattern::BellShort:
       steps[stepCount++] = {Settings::Buzzer::shortFrequencyHz,
-                            Settings::Buzzer::shortDurationMs};
+                            static_cast<uint16_t>(timings.shortRelayMs)};
       break;
     case Pattern::BellLong:
       steps[stepCount++] = {Settings::Buzzer::longFrequencyHz,
-                            Settings::Buzzer::longDurationMs};
+                            static_cast<uint16_t>(timings.longRelayMs)};
       break;
     case Pattern::BellDouble:
       steps[stepCount++] = {Settings::Buzzer::doubleFrequencyHz,
-                            Settings::Buzzer::doublePulseMs};
-      steps[stepCount++] = {0, Settings::Buzzer::doublePauseMs};
+                            static_cast<uint16_t>(timings.doublePulseMs)};
+      steps[stepCount++] = {0,
+                            static_cast<uint16_t>(timings.doublePauseMs)};
       steps[stepCount++] = {Settings::Buzzer::doubleFrequencyHz,
-                            Settings::Buzzer::doublePulseMs};
+                            static_cast<uint16_t>(timings.doublePulseMs)};
       break;
     case Pattern::Emergency:
       for (uint8_t index = 0;
