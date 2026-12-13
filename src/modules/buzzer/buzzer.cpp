@@ -43,7 +43,9 @@ void play(Pattern pattern) {
       Settings::Bell::doublePulseMs,
       Settings::Bell::doublePauseMs,
       Settings::Bell::emergencyRelayMs,
-      Settings::Bell::manualCooldownMs};
+      Settings::Bell::manualCooldownMs,
+      Settings::Bell::toggleCommandMs,
+      Settings::Bell::toggleRelaySection};
   DeviceSettings::getBellTimings(timings);
   xSemaphoreTake(buzzerMutex, portMAX_DELAY);
   stepCount = 0;

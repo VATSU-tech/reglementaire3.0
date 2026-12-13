@@ -860,6 +860,30 @@ async function loadNetworkSettings() {
       : "Wi-Fi non connecté.";
 }
 
+async function loadBellSettings() {
+  const response = await api("/api/parametres/sonneries");
+  const form = $("#bellTimingForm");
+  for (const input of form.querySelectorAll("[data-bell-timing]")) {
+    const key = input.dataset.bellTiming;
+    if (key === "toggleRelaySection") {
+      input.value = String(response.timings?.[key] ?? 255);
+      continue;
+    }
+    const milliseconds = Number(response.timings?.[key]);
+    const minimum = Number(response.limits?.[`${key}Min`]);
+    const maximum = Number(response.limits?.[`${key}Max`]);
+    if (![milliseconds, minimum, maximum].every(Number.isFinite)) {
+      throw new Error("Réglages de sonnerie reçus dans un format invalide.");
+    }
+    input.value = (milliseconds / 1000).toFixed(2);
+    input.min = (minimum / 1000).toString();
+    input.max = (maximum / 1000).toString();
+  }
+  $("#bellTimingStatus").textContent =
+    "Réglages conservés sur l’appareil; ils s’appliqueront à la prochaine sonnerie.";
+  $("#bellTimingError").textContent = "";
+}
+
 async function loadRtc() {
   const rtc = await api("/api/rtc");
   $("#rtcError").textContent = "";
@@ -934,6 +958,10 @@ document.querySelectorAll(".tab").forEach((tab) => tab.addEventListener("click",
   if (tab.dataset.view === "journal") loadJournal().catch((error) => toast(error.message));
   if (tab.dataset.view === "settings") {
     loadNetworkSettings().catch((error) => toast(error.message));
+    loadBellSettings().catch((error) => {
+      $("#bellTimingStatus").textContent = "Impossible de charger les durées.";
+      $("#bellTimingError").textContent = error.message;
+    });
   }
   if (tab.dataset.view === "scheduleModes") renderModesEditor();
 }));
@@ -1336,6 +1364,53 @@ $("#wifiForm").addEventListener("submit", async (event) => {
     toast("Wi-Fi enregistré. L’appareil redémarre.");
   } catch (error) {
     $("#wifiSettingsError").textContent = error.message;
+  } finally {
+    button.disabled = false;
+  }
+});
+
+$("#bellTimingForm").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const form = event.currentTarget;
+  const button = form.querySelector('button[type="submit"]');
+  const timings = {};
+  for (const input of form.querySelectorAll("[data-bell-timing]")) {
+    const key = input.dataset.bellTiming;
+    if (key === "toggleRelaySection") {
+      const section = Number(input.value);
+      if (![0, 1, 2, 255].includes(section)) {
+        $("#bellTimingError").textContent = "Sélectionnez un relais valide.";
+        input.focus();
+        return;
+      }
+      timings.toggleRelaySection = section;
+      continue;
+    }
+    const seconds = Number(input.value);
+    const minimum = Number(input.min);
+    const maximum = Number(input.max);
+    if (!Number.isFinite(seconds) || seconds < minimum || seconds > maximum) {
+      $("#bellTimingError").textContent =
+        "Vérifiez chaque durée; les limites sont indiquées sous les champs.";
+      input.focus();
+      return;
+    }
+    timings[key] = Math.round(seconds * 1000);
+  }
+
+  $("#bellTimingError").textContent = "";
+  $("#bellTimingStatus").textContent = "Enregistrement des réglages…";
+  button.disabled = true;
+  try {
+    await api("/api/parametres/sonneries", {
+      method: "POST",
+      body: JSON.stringify(timings)
+    });
+    await loadBellSettings();
+    toast("Réglages de sonnerie enregistrés.");
+  } catch (error) {
+    $("#bellTimingStatus").textContent = "Les réglages n’ont pas été modifiés.";
+    $("#bellTimingError").textContent = error.message;
   } finally {
     button.disabled = false;
   }

@@ -10,6 +10,8 @@ struct BellTimings {
   uint32_t doublePauseMs;      // Pause entre les impulsions d'une sonnerie double.
   uint32_t emergencyRelayMs;   // Durée d'activation des relais pendant une urgence.
   uint32_t manualCooldownMs;   // Délai minimal entre deux commandes manuelles.
+  uint32_t toggleCommandMs;    // Durée d'une impulsion de commande pour un relais toggle.
+  uint8_t toggleRelaySection;  // Institution du relais toggle, ou 255 si aucun relais toggle.
 };
 
 struct BellTimingLimits {
@@ -25,6 +27,8 @@ struct BellTimingLimits {
   uint32_t emergencyRelayMaxMs;   // Durée d'urgence maximale autorisée.
   uint32_t manualCooldownMinMs;   // Délai manuel minimal autorisé.
   uint32_t manualCooldownMaxMs;   // Délai manuel maximal autorisé.
+  uint32_t toggleCommandMinMs;    // Durée minimale d'une impulsion de commande toggle.
+  uint32_t toggleCommandMaxMs;    // Durée maximale d'une impulsion de commande toggle.
 };
 
 void begin();

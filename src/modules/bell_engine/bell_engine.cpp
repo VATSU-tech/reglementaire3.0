@@ -20,12 +20,19 @@ bool bellActive = false;
 bool relayEnabled = false;
 uint32_t relayStarted = 0;
 uint32_t relayDuration = 0;
+uint32_t normalDuration = 0;
 uint32_t relayPhaseStarted = 0;
 uint32_t activeDoublePulseMs = Settings::Bell::doublePulseMs;
 uint32_t activeDoublePauseMs = Settings::Bell::doublePauseMs;
+uint32_t toggleCommandMs = Settings::Bell::toggleCommandMs;
+uint32_t toggleRingDurationMs = 0;
+uint32_t togglePhaseStarted = 0;
 uint8_t relayPhase = 0;
 uint8_t activeRelayMask = 0;
+uint8_t toggleRelayMask = 0;
+uint8_t togglePhase = 0;
 uint8_t activeSectionMask = 0;
+bool normalSequenceActive = false;
 bool simulationMode = false;
 bool emergencyActive = false;
 Schedule::BellPattern activePattern = Schedule::BellPattern::Short;
@@ -37,6 +44,18 @@ uint32_t lastManualAt = 0;
 bool hasManualRequest = false;
 Schedule::Snapshot currentPlan = {};
 SemaphoreHandle_t stateMutex = nullptr;
+
+enum ToggleSequencePhase : uint8_t {
+  ToggleInactive,
+  ToggleStartPulse,
+  ToggleWaitFirstRing,
+  ToggleStopPulse,
+  ToggleWaitGap,
+  ToggleSecondStartPulse,
+  ToggleWaitSecondRing,
+  ToggleSecondStopPulse,
+  ToggleComplete
+};
 
 uint8_t dayMask(uint8_t dayOfWeek) {
   return static_cast<uint8_t>(1U << ((dayOfWeek + 6U) % 7U));
@@ -96,31 +115,43 @@ const Schedule::Exception* exceptionForDate(
 void activateBell(uint8_t section, Schedule::BellPattern pattern,
                   uint32_t now, const char* label, const char* source,
                   bool simulate) {
+  DeviceSettings::BellTimings timings = {
+      Settings::Bell::shortRelayMs,
+      Settings::Bell::longRelayMs,
+      Settings::Bell::doublePulseMs,
+      Settings::Bell::doublePauseMs,
+      Settings::Bell::emergencyRelayMs,
+      Settings::Bell::manualCooldownMs,
+      Settings::Bell::toggleCommandMs,
+      Settings::Bell::toggleRelaySection};
+  DeviceSettings::getBellTimings(timings);
   if (!bellActive) {
-    DeviceSettings::BellTimings timings = {
-        Settings::Bell::shortRelayMs,
-        Settings::Bell::longRelayMs,
-        Settings::Bell::doublePulseMs,
-        Settings::Bell::doublePauseMs,
-        Settings::Bell::emergencyRelayMs,
-        Settings::Bell::manualCooldownMs};
-    DeviceSettings::getBellTimings(timings);
     bellActive = true;
     emergencyActive = false;
     relayStarted = now;
     activeDoublePulseMs = timings.doublePulseMs;
     activeDoublePauseMs = timings.doublePauseMs;
-    relayDuration =
+    toggleCommandMs = timings.toggleCommandMs;
+    normalDuration =
         pattern == Schedule::BellPattern::Long
             ? timings.longRelayMs
             : pattern == Schedule::BellPattern::Double
                   ? timings.doublePulseMs * 2U + timings.doublePauseMs
                   : timings.shortRelayMs;
+    relayDuration = normalDuration;
+    toggleRelayMask = 0;
+    togglePhase = ToggleInactive;
+    toggleRingDurationMs = pattern == Schedule::BellPattern::Long
+                               ? timings.longRelayMs
+                               : pattern == Schedule::BellPattern::Double
+                                     ? timings.doublePulseMs
+                                     : timings.shortRelayMs;
     activePattern = pattern;
     simulationMode = simulate;
     relayEnabled = false;
     relayPhase = 0;
     relayPhaseStarted = now;
+    normalSequenceActive = simulate;
     switch (pattern) {
       case Schedule::BellPattern::Long: Buzzer::play(Buzzer::Pattern::BellLong); break;
       case Schedule::BellPattern::Short: Buzzer::play(Buzzer::Pattern::BellShort); break;
@@ -129,9 +160,28 @@ void activateBell(uint8_t section, Schedule::BellPattern pattern,
   }
   activeSectionMask |= static_cast<uint8_t>(1U << section);
   if (!simulate) {
-    activeRelayMask |= static_cast<uint8_t>(1U << section);
+    const uint8_t sectionMask = static_cast<uint8_t>(1U << section);
+    activeRelayMask |= sectionMask;
     simulationMode = false;
-    Relays::set(static_cast<Relays::Section>(section), true);
+    if (section == timings.toggleRelaySection) {
+      const bool startToggleSequence =
+          (toggleRelayMask & sectionMask) == 0;
+      toggleRelayMask |= sectionMask;
+      if (startToggleSequence) {
+        togglePhase = ToggleStartPulse;
+        togglePhaseStarted = now;
+        const uint32_t toggleDuration =
+            activePattern == Schedule::BellPattern::Double
+                ? toggleCommandMs * 4U + activeDoublePulseMs * 2U +
+                      activeDoublePauseMs
+                : toggleCommandMs * 2U + toggleRingDurationMs;
+        if (toggleDuration > relayDuration) relayDuration = toggleDuration;
+      }
+      Relays::set(static_cast<Relays::Section>(section), true);
+    } else {
+      normalSequenceActive = true;
+      Relays::set(static_cast<Relays::Section>(section), true);
+    }
     relayEnabled = true;
   }
   Logger::bell(section, simulate ? "simulation" : source, label);
@@ -144,7 +194,10 @@ void deactivateRelay() {
     }
   }
   activeRelayMask = 0;
+  toggleRelayMask = 0;
   activeSectionMask = 0;
+  togglePhase = ToggleInactive;
+  normalSequenceActive = false;
   relayEnabled = false;
   simulationMode = false;
   bellActive = false;
@@ -154,11 +207,85 @@ void deactivateRelay() {
 void setActiveRelays(bool enabled) {
   if (simulationMode) return;
   for (uint8_t section = 0; section < Schedule::sectionCount; ++section) {
-    if ((activeRelayMask & (1U << section)) != 0) {
+    const uint8_t sectionMask = static_cast<uint8_t>(1U << section);
+    if ((activeRelayMask & sectionMask) != 0 &&
+        (toggleRelayMask & sectionMask) == 0) {
       Relays::set(static_cast<Relays::Section>(section), enabled);
     }
   }
   relayEnabled = enabled;
+}
+
+void setToggleRelays(bool enabled) {
+  if (simulationMode) return;
+  for (uint8_t section = 0; section < Schedule::sectionCount; ++section) {
+    if ((toggleRelayMask & (1U << section)) != 0) {
+      Relays::set(static_cast<Relays::Section>(section), enabled);
+    }
+  }
+}
+
+void updateToggleSequence(uint32_t now) {
+  if (toggleRelayMask == 0 || togglePhase == ToggleInactive ||
+      togglePhase == ToggleComplete) {
+    return;
+  }
+  const uint32_t elapsed = now - togglePhaseStarted;
+  switch (togglePhase) {
+    case ToggleStartPulse:
+      if (elapsed >= toggleCommandMs) {
+        setToggleRelays(false);
+        togglePhase = ToggleWaitFirstRing;
+        togglePhaseStarted = now;
+      }
+      break;
+    case ToggleWaitFirstRing:
+      if (elapsed >= toggleRingDurationMs) {
+        setToggleRelays(true);
+        togglePhase = ToggleStopPulse;
+        togglePhaseStarted = now;
+      }
+      break;
+    case ToggleStopPulse:
+      if (elapsed >= toggleCommandMs) {
+        setToggleRelays(false);
+        togglePhase = activePattern == Schedule::BellPattern::Double
+                          ? ToggleWaitGap
+                          : ToggleComplete;
+        togglePhaseStarted = now;
+      }
+      break;
+    case ToggleWaitGap:
+      if (elapsed >= activeDoublePauseMs) {
+        setToggleRelays(true);
+        togglePhase = ToggleSecondStartPulse;
+        togglePhaseStarted = now;
+      }
+      break;
+    case ToggleSecondStartPulse:
+      if (elapsed >= toggleCommandMs) {
+        setToggleRelays(false);
+        togglePhase = ToggleWaitSecondRing;
+        togglePhaseStarted = now;
+      }
+      break;
+    case ToggleWaitSecondRing:
+      if (elapsed >= toggleRingDurationMs) {
+        setToggleRelays(true);
+        togglePhase = ToggleSecondStopPulse;
+        togglePhaseStarted = now;
+      }
+      break;
+    case ToggleSecondStopPulse:
+      if (elapsed >= toggleCommandMs) {
+        setToggleRelays(false);
+        togglePhase = ToggleComplete;
+      }
+      break;
+    case ToggleInactive:
+    case ToggleComplete:
+      break;
+  }
 }
 }  // namespace
 
@@ -187,22 +314,31 @@ void update(uint32_t now) {
     return;
   }
   if (bellActive) {
-    if (activePattern == Schedule::BellPattern::Double) {
-      if (relayPhase == 0 &&
-          now - relayPhaseStarted >= activeDoublePulseMs) {
+    updateToggleSequence(now);
+    if (normalSequenceActive) {
+      if (activePattern == Schedule::BellPattern::Double) {
+        if (relayPhase == 0 &&
+            now - relayPhaseStarted >= activeDoublePulseMs) {
+          setActiveRelays(false);
+          relayPhase = 1;
+          relayPhaseStarted = now;
+        } else if (relayPhase == 1 &&
+                   now - relayPhaseStarted >= activeDoublePauseMs) {
+          setActiveRelays(true);
+          relayPhase = 2;
+          relayPhaseStarted = now;
+        } else if (relayPhase == 2 &&
+                   now - relayPhaseStarted >= activeDoublePulseMs) {
+          setActiveRelays(false);
+          normalSequenceActive = false;
+        }
+      } else if (now - relayStarted >= normalDuration) {
         setActiveRelays(false);
-        relayPhase = 1;
-        relayPhaseStarted = now;
-      } else if (relayPhase == 1 &&
-                 now - relayPhaseStarted >= activeDoublePauseMs) {
-        setActiveRelays(true);
-        relayPhase = 2;
-        relayPhaseStarted = now;
-      } else if (relayPhase == 2 &&
-                 now - relayPhaseStarted >= activeDoublePulseMs) {
-        deactivateRelay();
+        normalSequenceActive = false;
       }
-    } else if (now - relayStarted >= relayDuration) {
+    }
+    if (!normalSequenceActive &&
+        (toggleRelayMask == 0 || togglePhase == ToggleComplete)) {
       deactivateRelay();
     }
   }
@@ -322,7 +458,9 @@ bool requestManual(uint8_t sectionMask, Schedule::BellPattern pattern,
       Settings::Bell::doublePulseMs,
       Settings::Bell::doublePauseMs,
       Settings::Bell::emergencyRelayMs,
-      Settings::Bell::manualCooldownMs};
+      Settings::Bell::manualCooldownMs,
+      Settings::Bell::toggleCommandMs,
+      Settings::Bell::toggleRelaySection};
   DeviceSettings::getBellTimings(timings);
   if (bellActive ||
       (hasManualRequest && now - lastManualAt < timings.manualCooldownMs)) {
@@ -346,7 +484,9 @@ void requestEmergency(const char* source) {
       Settings::Bell::doublePulseMs,
       Settings::Bell::doublePauseMs,
       Settings::Bell::emergencyRelayMs,
-      Settings::Bell::manualCooldownMs};
+      Settings::Bell::manualCooldownMs,
+      Settings::Bell::toggleCommandMs,
+      Settings::Bell::toggleRelaySection};
   DeviceSettings::getBellTimings(timings);
   if (stateMutex != nullptr) xSemaphoreTake(stateMutex, portMAX_DELAY);
   if (bellActive) deactivateRelay();
@@ -355,13 +495,29 @@ void requestEmergency(const char* source) {
   simulationMode = false;
   emergencyActive = true;
   relayPhase = 0;
+  normalSequenceActive = true;
   activePattern = Schedule::BellPattern::Short;
+  toggleCommandMs = timings.toggleCommandMs;
+  toggleRingDurationMs = timings.emergencyRelayMs;
+  toggleRelayMask = timings.toggleRelaySection < Schedule::sectionCount
+                        ? static_cast<uint8_t>(1U << timings.toggleRelaySection)
+                        : 0;
+  togglePhase = toggleRelayMask != 0 ? ToggleStartPulse : ToggleInactive;
   Buzzer::play(Buzzer::Pattern::Emergency);
-  Relays::setAll(true);
+  for (uint8_t section = 0; section < Schedule::sectionCount; ++section) {
+    const uint8_t sectionMask = static_cast<uint8_t>(1U << section);
+    Relays::set(static_cast<Relays::Section>(section),
+                (toggleRelayMask & sectionMask) != 0 || toggleRelayMask == 0);
+  }
   relayEnabled = true;
   bellActive = true;
   relayStarted = millis();
-  relayDuration = timings.emergencyRelayMs;
+  normalDuration = timings.emergencyRelayMs;
+  relayDuration = toggleRelayMask != 0
+                      ? timings.emergencyRelayMs + toggleCommandMs * 2U
+                      : normalDuration;
+  relayPhaseStarted = relayStarted;
+  togglePhaseStarted = relayStarted;
   Logger::modeChange("urgence", source != nullptr &&
                                       strcmp(source, "web") == 0
                                   ? "web"

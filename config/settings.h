@@ -17,6 +17,10 @@ constexpr uint32_t doublePauseMs = 180;
 constexpr uint32_t emergencyRelayMs = 3000;
 // Délai minimal entre deux commandes de sonnerie manuelle, en millisecondes.
 constexpr uint32_t manualCooldownMs = 1000;
+// Durée de chaque impulsion envoyée au déclencheur d'un appareil à bascule, en millisecondes.
+constexpr uint32_t toggleCommandMs = 150;
+// Section utilisant un déclencheur à bascule; 255 signifie qu'aucune ne l'utilise.
+constexpr uint8_t toggleRelaySection = UINT8_MAX;
 }  // namespace Bell
 
 namespace Buzzer {

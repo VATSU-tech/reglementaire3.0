@@ -266,18 +266,19 @@
       </div>
       <section class="settings-panel">
         <h3>Durées des sonneries</h3>
-        <p>Les durées s’appliquent aux relais et suivent le même rythme que le buzzer. Les réglages sont conservés dans l’ESP32 et prennent effet dès la prochaine sonnerie.</p>
+        <p>Les durées sont conservées sur l’ESP32 et s’appliquent aux prochaines sonneries. Pour un appareil à bouton bascule, choisissez son relais : l’ESP32 enverra une impulsion de départ puis une impulsion d’arrêt; les autres relais resteront à commande maintenue.</p>
+        <p class="warning-banner" role="note">L’état interne d’un appareil toggle n’est pas mesuré. Évitez son bouton d’origine en parallèle; après un redémarrage pendant une sonnerie, vérifiez son état avant la prochaine commande.</p>
         <p id="bellTimingStatus" class="rtc-detail" aria-live="polite">Chargement des réglages…</p>
         <form id="bellTimingForm" class="settings-form bell-timing-form">
-          <label>Sonnerie courte — relais actif (secondes)
+          <label>Sonnerie courte — durée (secondes)
             <input id="shortRelaySeconds" data-bell-timing="shortRelayMs"
                    type="number" min="0.1" max="10" step="0.05" required>
           </label>
-          <label>Sonnerie longue — relais actif (secondes)
+          <label>Sonnerie longue — durée (secondes)
             <input id="longRelaySeconds" data-bell-timing="longRelayMs"
                    type="number" min="0.1" max="30" step="0.05" required>
           </label>
-          <label>Sonnerie double — durée de chaque impulsion (secondes)
+          <label>Sonnerie double — durée de chaque son (secondes)
             <input id="doublePulseSeconds" data-bell-timing="doublePulseMs"
                    type="number" min="0.1" max="5" step="0.05" required>
           </label>
@@ -285,13 +286,25 @@
             <input id="doublePauseSeconds" data-bell-timing="doublePauseMs"
                    type="number" min="0.05" max="5" step="0.05" required>
           </label>
-          <label>Sonnerie d’urgence — durée des relais (secondes)
+          <label>Sonnerie d’urgence — durée (secondes)
             <input id="emergencyRelaySeconds" data-bell-timing="emergencyRelayMs"
                    type="number" min="0.5" max="30" step="0.05" required>
           </label>
           <label>Délai entre deux commandes manuelles (secondes)
             <input id="manualCooldownSeconds" data-bell-timing="manualCooldownMs"
                    type="number" min="0.25" max="60" step="0.05" required>
+          </label>
+          <label>Relais commandé en mode bascule
+            <select id="toggleRelaySection" data-bell-timing="toggleRelaySection">
+              <option value="255">Aucun (commande maintenue)</option>
+              <option value="0">Maternelle</option>
+              <option value="1">Primaire</option>
+              <option value="2">Secondaire</option>
+            </select>
+          </label>
+          <label>Durée d’une impulsion de commande toggle (secondes)
+            <input id="toggleCommandSeconds" data-bell-timing="toggleCommandMs"
+                   type="number" min="0.05" max="1" step="0.05" required>
           </label>
           <button class="primary" type="submit">Enregistrer les durées</button>
         </form>

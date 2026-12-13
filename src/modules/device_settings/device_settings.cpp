@@ -13,7 +13,7 @@ namespace {
 constexpr char preferencesNamespace[] = "bellcfg";
 constexpr char timingsKey[] = "timings";
 constexpr uint32_t storedConfigMagic = 0x42454C4CUL;
-constexpr uint16_t storedConfigVersion = 1;
+constexpr uint16_t storedConfigVersion = 2;
 
 struct StoredBellTimings {
   uint32_t magic;
@@ -22,7 +22,21 @@ struct StoredBellTimings {
   DeviceSettings::BellTimings timings;
 };
 
-static_assert(sizeof(StoredBellTimings) == 32,
+struct StoredBellTimingsV1 {
+  uint32_t magic;
+  uint16_t version;
+  uint16_t reserved;
+  uint32_t shortRelayMs;
+  uint32_t longRelayMs;
+  uint32_t doublePulseMs;
+  uint32_t doublePauseMs;
+  uint32_t emergencyRelayMs;
+  uint32_t manualCooldownMs;
+};
+
+static_assert(sizeof(StoredBellTimingsV1) == 32,
+              "Le format NVS historique doit rester de taille fixe.");
+static_assert(sizeof(StoredBellTimings) == 40,
               "Le format NVS doit rester de taille fixe.");
 
 constexpr DeviceSettings::BellTimings defaultTimings = {
@@ -31,10 +45,13 @@ constexpr DeviceSettings::BellTimings defaultTimings = {
     Settings::Bell::doublePulseMs,
     Settings::Bell::doublePauseMs,
     Settings::Bell::emergencyRelayMs,
-    Settings::Bell::manualCooldownMs};
+    Settings::Bell::manualCooldownMs,
+    Settings::Bell::toggleCommandMs,
+    Settings::Bell::toggleRelaySection};
 
 constexpr DeviceSettings::BellTimingLimits timingLimits = {
-    100, 10000, 100, 30000, 100, 5000, 50, 5000, 500, 30000, 250, 60000};
+    100, 10000, 100, 30000, 100, 5000, 50, 5000, 500, 30000, 250, 60000,
+    50, 1000};
 
 Preferences preferences;
 SemaphoreHandle_t settingsMutex = nullptr;
@@ -58,7 +75,11 @@ bool validate(const DeviceSettings::BellTimings& timings) {
                  timingLimits.emergencyRelayMaxMs) &&
          inRange(timings.manualCooldownMs,
                  timingLimits.manualCooldownMinMs,
-                 timingLimits.manualCooldownMaxMs);
+                 timingLimits.manualCooldownMaxMs) &&
+         inRange(timings.toggleCommandMs, timingLimits.toggleCommandMinMs,
+                 timingLimits.toggleCommandMaxMs) &&
+         (timings.toggleRelaySection < 3 ||
+          timings.toggleRelaySection == UINT8_MAX);
 }
 }  // namespace
 
@@ -75,12 +96,34 @@ void begin() {
   }
 
   if (preferences.isKey(timingsKey)) {
-    StoredBellTimings stored = {};
-    const size_t bytes = preferences.getBytes(timingsKey, &stored,
-                                              sizeof(stored));
-    if (bytes == sizeof(stored) && stored.magic == storedConfigMagic &&
-        stored.version == storedConfigVersion && validate(stored.timings)) {
-      activeTimings = stored.timings;
+    const size_t storedLength = preferences.getBytesLength(timingsKey);
+    if (storedLength == sizeof(StoredBellTimings)) {
+      StoredBellTimings stored = {};
+      const size_t bytes = preferences.getBytes(timingsKey, &stored,
+                                                sizeof(stored));
+      if (bytes == sizeof(stored) && stored.magic == storedConfigMagic &&
+          stored.version == storedConfigVersion && validate(stored.timings)) {
+        activeTimings = stored.timings;
+      } else {
+        Logger::add("configuration",
+                    "Reglages de sonnerie NVS invalides; valeurs par defaut utilisees");
+      }
+    } else if (storedLength == sizeof(StoredBellTimingsV1)) {
+      StoredBellTimingsV1 previous = {};
+      const size_t bytes = preferences.getBytes(timingsKey, &previous,
+                                                sizeof(previous));
+      if (bytes == sizeof(previous) && previous.magic == storedConfigMagic &&
+          previous.version == 1) {
+        activeTimings.shortRelayMs = previous.shortRelayMs;
+        activeTimings.longRelayMs = previous.longRelayMs;
+        activeTimings.doublePulseMs = previous.doublePulseMs;
+        activeTimings.doublePauseMs = previous.doublePauseMs;
+        activeTimings.emergencyRelayMs = previous.emergencyRelayMs;
+        activeTimings.manualCooldownMs = previous.manualCooldownMs;
+      } else {
+        Logger::add("configuration",
+                    "Ancien format NVS invalide; valeurs par defaut utilisees");
+      }
     } else {
       Logger::add("configuration",
                   "Reglages de sonnerie NVS invalides; valeurs par defaut utilisees");

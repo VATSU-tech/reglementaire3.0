@@ -501,6 +501,8 @@ void configureApi() {
               values["doublePauseMs"] = timings.doublePauseMs;
               values["emergencyRelayMs"] = timings.emergencyRelayMs;
               values["manualCooldownMs"] = timings.manualCooldownMs;
+              values["toggleCommandMs"] = timings.toggleCommandMs;
+              values["toggleRelaySection"] = timings.toggleRelaySection;
               JsonObject bounds = document.createNestedObject("limits");
               bounds["shortRelayMsMin"] = limits.shortRelayMinMs;
               bounds["shortRelayMsMax"] = limits.shortRelayMaxMs;
@@ -514,6 +516,8 @@ void configureApi() {
               bounds["emergencyRelayMsMax"] = limits.emergencyRelayMaxMs;
               bounds["manualCooldownMsMin"] = limits.manualCooldownMinMs;
               bounds["manualCooldownMsMax"] = limits.manualCooldownMaxMs;
+              bounds["toggleCommandMsMin"] = limits.toggleCommandMinMs;
+              bounds["toggleCommandMsMax"] = limits.toggleCommandMaxMs;
               sendJson(request, document);
             });
 
@@ -527,7 +531,8 @@ void configureApi() {
         }
         static const char* const fields[] = {
             "shortRelayMs", "longRelayMs", "doublePulseMs",
-            "doublePauseMs", "emergencyRelayMs", "manualCooldownMs"};
+            "doublePauseMs", "emergencyRelayMs", "manualCooldownMs",
+            "toggleCommandMs"};
         for (const char* field : fields) {
           if (!input[field].is<uint32_t>()) {
             request->send(400, "application/json",
@@ -535,13 +540,29 @@ void configureApi() {
             return;
           }
         }
+        if (!input["toggleRelaySection"].is<int>()) {
+          request->send(400, "application/json",
+                        "{\"ok\":false,\"error\":\"Choisissez un relais valide pour le mode toggle\"}");
+          return;
+        }
+        const int toggleRelaySection =
+            input["toggleRelaySection"].as<int>();
+        if (toggleRelaySection != UINT8_MAX &&
+            (toggleRelaySection < 0 ||
+             toggleRelaySection >= Schedule::sectionCount)) {
+          request->send(400, "application/json",
+                        "{\"ok\":false,\"error\":\"Choisissez un relais valide pour le mode toggle\"}");
+          return;
+        }
         DeviceSettings::BellTimings timings = {
             input["shortRelayMs"].as<uint32_t>(),
             input["longRelayMs"].as<uint32_t>(),
             input["doublePulseMs"].as<uint32_t>(),
             input["doublePauseMs"].as<uint32_t>(),
             input["emergencyRelayMs"].as<uint32_t>(),
-            input["manualCooldownMs"].as<uint32_t>()};
+            input["manualCooldownMs"].as<uint32_t>(),
+            input["toggleCommandMs"].as<uint32_t>(),
+            static_cast<uint8_t>(toggleRelaySection)};
         if (!DeviceSettings::isValid(timings)) {
           request->send(400, "application/json",
                         "{\"ok\":false,\"error\":\"Une duree est hors limites; consultez les valeurs min/max du formulaire\"}");
