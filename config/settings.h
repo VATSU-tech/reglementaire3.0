@@ -32,18 +32,10 @@ constexpr uint16_t errorToneMs = 140;
 constexpr uint16_t errorPauseMs = 70;
 // Fréquence du signal sonore associé à une sonnerie courte, en hertz.
 constexpr uint16_t shortFrequencyHz = 1300;
-// Durée du signal sonore associé à une sonnerie courte, en millisecondes.
-constexpr uint16_t shortDurationMs = 250;
 // Fréquence du signal sonore associé à une sonnerie longue, en hertz.
 constexpr uint16_t longFrequencyHz = 1300;
-// Durée du signal sonore associé à une sonnerie longue, en millisecondes.
-constexpr uint16_t longDurationMs = 900;
 // Fréquence des deux signaux sonores du motif double, en hertz.
 constexpr uint16_t doubleFrequencyHz = 1300;
-// Durée de chaque signal sonore du motif double, en millisecondes.
-constexpr uint16_t doublePulseMs = 250;
-// Silence séparant les deux signaux sonores du motif double, en millisecondes.
-constexpr uint16_t doublePauseMs = 180;
 // Fréquence élevée alternée dans le motif sonore d'urgence, en hertz.
 constexpr uint16_t emergencyHighFrequencyHz = 1900;
 // Fréquence basse alternée dans le motif sonore d'urgence, en hertz.
