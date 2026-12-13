@@ -9,6 +9,7 @@
 
 #include "../../../config/settings.h"
 #include "../buzzer/buzzer.h"
+#include "../device_settings/device_settings.h"
 #include "../relays/relays.h"
 #include "../rtc_clock/rtc_clock.h"
 #include "../schedule/schedule.h"
@@ -20,6 +21,8 @@ bool relayEnabled = false;
 uint32_t relayStarted = 0;
 uint32_t relayDuration = 0;
 uint32_t relayPhaseStarted = 0;
+uint32_t activeDoublePulseMs = Settings::Bell::doublePulseMs;
+uint32_t activeDoublePauseMs = Settings::Bell::doublePauseMs;
 uint8_t relayPhase = 0;
 uint8_t activeRelayMask = 0;
 uint8_t activeSectionMask = 0;
@@ -94,16 +97,25 @@ void activateBell(uint8_t section, Schedule::BellPattern pattern,
                   uint32_t now, const char* label, const char* source,
                   bool simulate) {
   if (!bellActive) {
+    DeviceSettings::BellTimings timings = {
+        Settings::Bell::shortRelayMs,
+        Settings::Bell::longRelayMs,
+        Settings::Bell::doublePulseMs,
+        Settings::Bell::doublePauseMs,
+        Settings::Bell::emergencyRelayMs,
+        Settings::Bell::manualCooldownMs};
+    DeviceSettings::getBellTimings(timings);
     bellActive = true;
     emergencyActive = false;
     relayStarted = now;
+    activeDoublePulseMs = timings.doublePulseMs;
+    activeDoublePauseMs = timings.doublePauseMs;
     relayDuration =
         pattern == Schedule::BellPattern::Long
-            ? Settings::Bell::longRelayMs
+            ? timings.longRelayMs
             : pattern == Schedule::BellPattern::Double
-                  ? Settings::Bell::doublePulseMs * 2U +
-                        Settings::Bell::doublePauseMs
-                  : Settings::Bell::shortRelayMs;
+                  ? timings.doublePulseMs * 2U + timings.doublePauseMs
+                  : timings.shortRelayMs;
     activePattern = pattern;
     simulationMode = simulate;
     relayEnabled = false;
@@ -177,17 +189,17 @@ void update(uint32_t now) {
   if (bellActive) {
     if (activePattern == Schedule::BellPattern::Double) {
       if (relayPhase == 0 &&
-          now - relayPhaseStarted >= Settings::Bell::doublePulseMs) {
+          now - relayPhaseStarted >= activeDoublePulseMs) {
         setActiveRelays(false);
         relayPhase = 1;
         relayPhaseStarted = now;
       } else if (relayPhase == 1 &&
-                 now - relayPhaseStarted >= Settings::Bell::doublePauseMs) {
+                 now - relayPhaseStarted >= activeDoublePauseMs) {
         setActiveRelays(true);
         relayPhase = 2;
         relayPhaseStarted = now;
       } else if (relayPhase == 2 &&
-                 now - relayPhaseStarted >= Settings::Bell::doublePulseMs) {
+                 now - relayPhaseStarted >= activeDoublePulseMs) {
         deactivateRelay();
       }
     } else if (now - relayStarted >= relayDuration) {
@@ -304,9 +316,16 @@ bool requestManual(uint8_t sectionMask, Schedule::BellPattern pattern,
     return false;
   }
   const uint32_t now = millis();
+  DeviceSettings::BellTimings timings = {
+      Settings::Bell::shortRelayMs,
+      Settings::Bell::longRelayMs,
+      Settings::Bell::doublePulseMs,
+      Settings::Bell::doublePauseMs,
+      Settings::Bell::emergencyRelayMs,
+      Settings::Bell::manualCooldownMs};
+  DeviceSettings::getBellTimings(timings);
   if (bellActive ||
-      (hasManualRequest &&
-       now - lastManualAt < Settings::Bell::manualCooldownMs)) {
+      (hasManualRequest && now - lastManualAt < timings.manualCooldownMs)) {
     xSemaphoreGive(stateMutex);
     return false;
   }
@@ -321,6 +340,14 @@ bool requestManual(uint8_t sectionMask, Schedule::BellPattern pattern,
 }
 
 void requestEmergency(const char* source) {
+  DeviceSettings::BellTimings timings = {
+      Settings::Bell::shortRelayMs,
+      Settings::Bell::longRelayMs,
+      Settings::Bell::doublePulseMs,
+      Settings::Bell::doublePauseMs,
+      Settings::Bell::emergencyRelayMs,
+      Settings::Bell::manualCooldownMs};
+  DeviceSettings::getBellTimings(timings);
   if (stateMutex != nullptr) xSemaphoreTake(stateMutex, portMAX_DELAY);
   if (bellActive) deactivateRelay();
   activeRelayMask = 7;
@@ -334,7 +361,7 @@ void requestEmergency(const char* source) {
   relayEnabled = true;
   bellActive = true;
   relayStarted = millis();
-  relayDuration = Settings::Bell::emergencyRelayMs;
+  relayDuration = timings.emergencyRelayMs;
   Logger::modeChange("urgence", source != nullptr &&
                                       strcmp(source, "web") == 0
                                   ? "web"
