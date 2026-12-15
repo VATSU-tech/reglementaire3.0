@@ -93,6 +93,10 @@ void play(Pattern pattern) {
         }
       }
       break;
+    case Pattern::Warning:
+      steps[stepCount++] = {Settings::Buzzer::warningFrequencyHz,
+                            Settings::Buzzer::warningDurationMs};
+      break;
   }
   stepStarted = millis();
   playing = stepCount > 0;
@@ -102,6 +106,26 @@ void play(Pattern pattern) {
     noTone(Pins::buzzer);
   }
   xSemaphoreGive(buzzerMutex);
+}
+
+bool playWarning() {
+  if (buzzerMutex == nullptr ||
+      xSemaphoreTake(buzzerMutex, 0) != pdTRUE) {
+    return false;
+  }
+  if (playing) {
+    xSemaphoreGive(buzzerMutex);
+    return false;
+  }
+  stepCount = 1;
+  stepIndex = 0;
+  stepStarted = millis();
+  steps[0] = {Settings::Buzzer::warningFrequencyHz,
+              Settings::Buzzer::warningDurationMs};
+  playing = true;
+  tone(Pins::buzzer, steps[0].frequency);
+  xSemaphoreGive(buzzerMutex);
+  return true;
 }
 
 void stop() {
