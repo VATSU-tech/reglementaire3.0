@@ -5,6 +5,7 @@
 #include <new>
 
 #include "../config/features.h"
+#include "../config/settings.h"
 #include "modules/auth/auth.h"
 #include "modules/bell_engine/bell_engine.h"
 #include "modules/buttons/buttons.h"
@@ -24,6 +25,10 @@
 
 namespace {
 bool watchdogRegistered = false;
+bool storageReadyState = false;
+bool planningReadyState = false;
+bool previousWarningState = false;
+uint32_t lastHealthRefresh = 0;
 
 void initializeWatchdog() {
   const esp_err_t initResult = esp_task_wdt_init(30, true);
@@ -51,6 +56,49 @@ void logStartup(const char* stage) {
   Serial.printf("Demarrage: %s\n", stage);
   feedWatchdog();
 }
+
+void refreshIndicators(uint32_t now, bool force = false) {
+  if (!force &&
+      now - lastHealthRefresh < Settings::Led::healthRefreshIntervalMs) {
+    return;
+  }
+  lastHealthRefresh = now;
+  const bool rtcAvailable = RtcClock::isAvailable();
+  const bool rtcWarning = !rtcAvailable || RtcClock::hasLowBattery() ||
+                          RtcClock::hasDrifted();
+  bool networkWarning = false;
+#if FEATURE_WIFI
+  networkWarning = !Network::isWifiConnected() &&
+                   !Network::isAccessPointMode();
+#endif
+  const bool warning = !storageReadyState || !planningReadyState ||
+                       rtcWarning || networkWarning;
+  Schedule::SectionMode activeModes[Schedule::sectionCount] = {};
+  Schedule::getModes(activeModes);
+  bool specialMode = false;
+  for (uint8_t section = 0; section < Schedule::sectionCount; ++section) {
+    if (activeModes[section].mode != Schedule::Mode::Normal) {
+      specialMode = true;
+      break;
+    }
+  }
+  BellEngine::Status bellStatus = {};
+  BellEngine::getStatus(bellStatus);
+  bool wifiConnected = false;
+  bool accessPoint = false;
+#if FEATURE_WIFI
+  wifiConnected = Network::isWifiConnected();
+  accessPoint = Network::isAccessPointMode();
+#endif
+  Leds::setStatus(storageReadyState && !warning,
+                  warning, specialMode, wifiConnected, accessPoint,
+                  bellStatus.active);
+  if (warning != previousWarningState) {
+    Logger::add("systeme", warning ? "Alerte systeme detectee"
+                                   : "Etat systeme normal");
+    previousWarningState = warning;
+  }
+}
 }  // namespace
 
 void setup() {
@@ -67,15 +115,17 @@ void setup() {
   DeviceSettings::begin();
   logStartup("authentification et stockage");
   Auth::begin();
-  const bool storageReady = Storage::begin();
-  Serial.printf("LittleFS: %s\n", storageReady ? "monte" : "indisponible");
+  storageReadyState = Storage::begin();
+  Serial.printf("LittleFS: %s\n",
+                storageReadyState ? "monte" : "indisponible");
 
+  planningReadyState = false;
   {
     std::unique_ptr<Schedule::Snapshot> plan(
         new (std::nothrow) Schedule::Snapshot{});
-    if (plan && storageReady && Storage::load(*plan)) {
+    if (plan && storageReadyState && Storage::load(*plan)) {
       Schedule::Validation validation;
-      Schedule::replaceSchedule(*plan, validation);
+      planningReadyState = Schedule::replaceSchedule(*plan, validation);
     }
   }
 
@@ -97,8 +147,7 @@ void setup() {
   logStartup("OTA");
   Ota::begin();
 #endif
-  Leds::setStatus(RtcClock::isAvailable(), !RtcClock::isAvailable(), false,
-                  Network::isConnected());
+  refreshIndicators(millis(), true);
   logStartup("pret");
 }
 
@@ -108,6 +157,7 @@ void loop() {
   Buttons::update(now);
   Buzzer::update(now);
   BellEngine::update(now);
+  refreshIndicators(now);
   Leds::update(now);
   Display::update();
   UiMenu::update();
