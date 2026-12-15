@@ -42,6 +42,7 @@ bool normalSequenceActive = false;
 bool simulationMode = false;
 bool emergencyActive = false;
 bool stopSequenceActive = false;
+bool toggleStopRequested = false;
 bool pendingEmergency = false;
 bool pendingEmergencyFromWeb = false;
 Schedule::BellPattern activePattern = Schedule::BellPattern::Short;
@@ -151,6 +152,7 @@ void activateBell(uint8_t section, Schedule::BellPattern pattern,
     relayDuration = normalDuration;
     toggleRelayMask = 0;
     togglePhase = ToggleInactive;
+    toggleStopRequested = false;
     toggleRingDurationMs = pattern == Schedule::BellPattern::Long
                                ? timings.longRelayMs
                                : pattern == Schedule::BellPattern::Double
@@ -246,14 +248,19 @@ void updateToggleSequence(uint32_t now) {
     case ToggleStartPulse:
       if (elapsed >= toggleCommandMs) {
         setToggleRelays(false);
-        togglePhase = ToggleWaitFirstRing;
+        knownToggleOnMask |= toggleRelayMask;
+        if (toggleStopRequested) {
+          setToggleRelays(true);
+          togglePhase = ToggleStopPulse;
+        } else {
+          togglePhase = ToggleWaitFirstRing;
+        }
         togglePhaseStarted = now;
       }
       break;
     case ToggleWaitFirstRing:
       if (elapsed >= toggleRingDurationMs) {
         setToggleRelays(true);
-        knownToggleOnMask &= static_cast<uint8_t>(~toggleRelayMask);
         togglePhase = ToggleStopPulse;
         togglePhaseStarted = now;
       }
@@ -261,7 +268,9 @@ void updateToggleSequence(uint32_t now) {
     case ToggleStopPulse:
       if (elapsed >= toggleCommandMs) {
         setToggleRelays(false);
-        togglePhase = activePattern == Schedule::BellPattern::Double
+        knownToggleOnMask &= static_cast<uint8_t>(~toggleRelayMask);
+        togglePhase = !toggleStopRequested &&
+                              activePattern == Schedule::BellPattern::Double
                           ? ToggleWaitGap
                           : ToggleComplete;
         togglePhaseStarted = now;
@@ -269,23 +278,31 @@ void updateToggleSequence(uint32_t now) {
       break;
     case ToggleWaitGap:
       if (elapsed >= activeDoublePauseMs) {
-        setToggleRelays(true);
-        knownToggleOnMask |= toggleRelayMask;
-        togglePhase = ToggleSecondStartPulse;
-        togglePhaseStarted = now;
+        if (toggleStopRequested) {
+          togglePhase = ToggleComplete;
+        } else {
+          setToggleRelays(true);
+          togglePhase = ToggleSecondStartPulse;
+          togglePhaseStarted = now;
+        }
       }
       break;
     case ToggleSecondStartPulse:
       if (elapsed >= toggleCommandMs) {
         setToggleRelays(false);
-        togglePhase = ToggleWaitSecondRing;
+        knownToggleOnMask |= toggleRelayMask;
+        if (toggleStopRequested) {
+          setToggleRelays(true);
+          togglePhase = ToggleSecondStopPulse;
+        } else {
+          togglePhase = ToggleWaitSecondRing;
+        }
         togglePhaseStarted = now;
       }
       break;
     case ToggleWaitSecondRing:
       if (elapsed >= toggleRingDurationMs) {
         setToggleRelays(true);
-        knownToggleOnMask &= static_cast<uint8_t>(~toggleRelayMask);
         togglePhase = ToggleSecondStopPulse;
         togglePhaseStarted = now;
       }
@@ -293,6 +310,7 @@ void updateToggleSequence(uint32_t now) {
     case ToggleSecondStopPulse:
       if (elapsed >= toggleCommandMs) {
         setToggleRelays(false);
+        knownToggleOnMask &= static_cast<uint8_t>(~toggleRelayMask);
         togglePhase = ToggleComplete;
       }
       break;
@@ -300,18 +318,6 @@ void updateToggleSequence(uint32_t now) {
     case ToggleComplete:
       break;
   }
-}
-
-void clearStopSequence() {
-  for (uint8_t section = 0; section < Schedule::sectionCount; ++section) {
-    const uint8_t sectionMask = static_cast<uint8_t>(1U << section);
-    if (((stoppingToggleMask | stopButtonRelayMask) & sectionMask) != 0) {
-      Relays::set(static_cast<Relays::Section>(section), false);
-    }
-  }
-  stoppingToggleMask = 0;
-  stopButtonRelayMask = 0;
-  stopSequenceActive = false;
 }
 
 void updateStopSequence(uint32_t now) {
@@ -336,6 +342,33 @@ void updateStopSequence(uint32_t now) {
   stopSequenceActive = stoppingToggleMask != 0 || stopButtonRelayMask != 0;
 }
 
+void requestToggleStop(uint32_t now) {
+  if (toggleRelayMask == 0) return;
+  toggleStopRequested = true;
+  switch (togglePhase) {
+    case ToggleWaitFirstRing:
+      setToggleRelays(true);
+      togglePhase = ToggleStopPulse;
+      togglePhaseStarted = now;
+      break;
+    case ToggleWaitGap:
+      togglePhase = ToggleComplete;
+      break;
+    case ToggleWaitSecondRing:
+      setToggleRelays(true);
+      togglePhase = ToggleSecondStopPulse;
+      togglePhaseStarted = now;
+      break;
+    case ToggleInactive:
+    case ToggleStartPulse:
+    case ToggleStopPulse:
+    case ToggleSecondStartPulse:
+    case ToggleSecondStopPulse:
+    case ToggleComplete:
+      break;
+  }
+}
+
 void startEmergencySequence(const DeviceSettings::BellTimings& timings,
                             const char* source, uint32_t now) {
   if (RtcClock::isAvailable()) {
@@ -351,6 +384,7 @@ void startEmergencySequence(const DeviceSettings::BellTimings& timings,
   toggleRingDurationMs = timings.emergencyRelayMs;
   toggleRelayMask = timings.toggleRelayMask;
   togglePhase = toggleRelayMask != 0 ? ToggleStartPulse : ToggleInactive;
+  toggleStopRequested = false;
   normalSequenceActive = (static_cast<uint8_t>(~toggleRelayMask) & 7U) != 0;
   relayStarted = now;
   normalDuration = timings.emergencyRelayMs;
@@ -385,6 +419,7 @@ void begin() {
   activeRelayMask = 0;
   toggleRelayMask = 0;
   knownToggleOnMask = 0;
+  toggleStopRequested = false;
   activeSectionMask = 0;
   normalSequenceActive = false;
   stopSequenceActive = false;
@@ -409,7 +444,7 @@ void update(uint32_t now) {
   if (wasStopping && !stopSequenceActive && RtcClock::isAvailable()) {
     suppressedBootMinute = minuteKey(RtcClock::now());
   }
-  if (!stopSequenceActive && pendingEmergency) {
+  if (!stopSequenceActive && !bellActive && pendingEmergency) {
     DeviceSettings::BellTimings timings = {
         Settings::Bell::shortRelayMs,
         Settings::Bell::longRelayMs,
@@ -488,6 +523,9 @@ void update(uint32_t now) {
     Schedule::setModes(plan.modes);
     Logger::add("mode", "Expiration du mode temporaire; retour au planning");
   }
+  const bool bellBusyAtStart = bellActive;
+  const Schedule::Event* selectedEvent = nullptr;
+  uint8_t dueEventCount = 0;
   for (uint8_t index = 0; index < plan.eventCount; ++index) {
     const Schedule::Event& event = plan.events[index];
     if (event.section >= Schedule::sectionCount) continue;
@@ -520,7 +558,23 @@ void update(uint32_t now) {
       continue;
     }
     lastFiredDate[index] = dateKey;
-    activateBell(event.section, event.pattern, now, event.label, "auto", false);
+    ++dueEventCount;
+    if (!bellBusyAtStart &&
+        (selectedEvent == nullptr ||
+         event.section < selectedEvent->section)) {
+      selectedEvent = &event;
+    }
+  }
+  if (selectedEvent != nullptr) {
+    activateBell(selectedEvent->section, selectedEvent->pattern, now,
+                 selectedEvent->label, "auto", false);
+  }
+  if (dueEventCount > 1 || (bellBusyAtStart && dueEventCount > 0)) {
+    Logger::add(
+        "sonnerie",
+        bellBusyAtStart
+            ? "Sonneries simultanees ignorees: une sonnerie est deja active"
+            : "Conflit horaire: une seule sonnerie prioritaire declenchee");
   }
   xSemaphoreGive(stateMutex);
 }
@@ -595,6 +649,10 @@ bool requestStop(const char* source) {
       xSemaphoreTake(stateMutex, portMAX_DELAY) != pdTRUE) {
     return false;
   }
+  if (stopSequenceActive) {
+    xSemaphoreGive(stateMutex);
+    return true;
+  }
   DeviceSettings::BellTimings timings = {
       Settings::Bell::shortRelayMs,
       Settings::Bell::longRelayMs,
@@ -613,19 +671,25 @@ bool requestStop(const char* source) {
   }
   const bool wasActive =
       bellActive || stopSequenceActive || knownToggleOnMask != 0 || relayWasOn;
-  if (stopSequenceActive) clearStopSequence();
-  if (bellActive) deactivateRelay();
-  Relays::setAll(false);
   Buzzer::stop();
   pendingEmergency = false;
 
-  stoppingToggleMask = knownToggleOnMask;
-  knownToggleOnMask &= static_cast<uint8_t>(~stoppingToggleMask);
+  if (bellActive && toggleRelayMask != 0) {
+    setActiveRelays(false);
+    normalSequenceActive = false;
+    requestToggleStop(millis());
+  } else {
+    if (bellActive) deactivateRelay();
+    Relays::setAll(false);
+    stoppingToggleMask = knownToggleOnMask;
+    knownToggleOnMask &= static_cast<uint8_t>(~stoppingToggleMask);
+  }
   stopButtonRelayMask =
       timings.stopRelaySection < Schedule::sectionCount
           ? static_cast<uint8_t>(1U << timings.stopRelaySection)
           : 0;
-  stopButtonRelayMask &= static_cast<uint8_t>(~stoppingToggleMask);
+  stopButtonRelayMask &=
+      static_cast<uint8_t>(~(stoppingToggleMask | toggleRelayMask));
   stopStartedAt = millis();
   stopToggleDurationMs = timings.toggleCommandMs;
   stopButtonDurationMs = timings.shortRelayMs;
@@ -636,7 +700,8 @@ bool requestStop(const char* source) {
       Relays::set(static_cast<Relays::Section>(section), true);
     }
   }
-  stopSequenceActive = stoppingToggleMask != 0 || stopButtonRelayMask != 0;
+  stopSequenceActive = stopSequenceActive || stoppingToggleMask != 0 ||
+                       stopButtonRelayMask != 0;
   if (RtcClock::isAvailable()) {
     suppressedBootMinute = minuteKey(RtcClock::now());
   }
@@ -665,32 +730,43 @@ void requestEmergency(const char* source) {
       xSemaphoreTake(stateMutex, portMAX_DELAY) != pdTRUE) {
     return;
   }
-  if (stopSequenceActive) clearStopSequence();
-  pendingEmergency = false;
+  pendingEmergencyFromWeb =
+      source != nullptr && strcmp(source, "web") == 0;
+  Buzzer::stop();
+  if (stopSequenceActive) {
+    pendingEmergency = true;
+    xSemaphoreGive(stateMutex);
+    return;
+  }
+  if (bellActive && toggleRelayMask != 0) {
+    setActiveRelays(false);
+    normalSequenceActive = false;
+    requestToggleStop(millis());
+    pendingEmergency = true;
+    xSemaphoreGive(stateMutex);
+    return;
+  }
   if (bellActive) deactivateRelay();
   Relays::setAll(false);
-  Buzzer::stop();
-  const uint8_t togglesToStop = knownToggleOnMask;
-  if (togglesToStop != 0) {
-    stoppingToggleMask = togglesToStop;
-    knownToggleOnMask &= static_cast<uint8_t>(~togglesToStop);
+  if (knownToggleOnMask != 0) {
+    stoppingToggleMask = knownToggleOnMask;
+    knownToggleOnMask &= static_cast<uint8_t>(~stoppingToggleMask);
     stopButtonRelayMask = 0;
     stopStartedAt = millis();
     stopToggleDurationMs = timings.toggleCommandMs;
     for (uint8_t section = 0; section < Schedule::sectionCount; ++section) {
-      if ((togglesToStop & (1U << section)) != 0) {
+      if ((stoppingToggleMask & (1U << section)) != 0) {
         Relays::set(static_cast<Relays::Section>(section), true);
       }
     }
     stopSequenceActive = true;
     pendingEmergency = true;
-    pendingEmergencyFromWeb =
-        source != nullptr && strcmp(source, "web") == 0;
+    xSemaphoreGive(stateMutex);
+    return;
   } else {
+    pendingEmergency = false;
     startEmergencySequence(timings,
-                           source != nullptr && strcmp(source, "web") == 0
-                               ? "web"
-                               : "bouton",
+                           pendingEmergencyFromWeb ? "web" : "bouton",
                            millis());
   }
   xSemaphoreGive(stateMutex);
