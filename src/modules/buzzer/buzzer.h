@@ -7,5 +7,6 @@ enum class Pattern : uint8_t { Confirm, Error, BellShort, BellLong, BellDouble, 
 
 void begin();
 void play(Pattern pattern);
+void stop();
 void update(uint32_t now);
 }  // namespace Buzzer

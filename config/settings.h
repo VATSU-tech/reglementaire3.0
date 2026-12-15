@@ -19,8 +19,10 @@ constexpr uint32_t emergencyRelayMs = 3000;
 constexpr uint32_t manualCooldownMs = 1000;
 // Durée de chaque impulsion envoyée au déclencheur d'un appareil à bascule, en millisecondes.
 constexpr uint32_t toggleCommandMs = 150;
-// Section utilisant un déclencheur à bascule; 255 signifie qu'aucune ne l'utilise.
-constexpr uint8_t toggleRelaySection = UINT8_MAX;
+// Masque des relais en mode bascule, bit 0 à 2 pour Maternelle, Primaire, Secondaire.
+constexpr uint8_t toggleRelayMask = 0;
+// Relais du bouton Arrêt général; 255 signifie qu'aucun relais dédié n'est défini.
+constexpr uint8_t stopRelaySection = UINT8_MAX;
 }  // namespace Bell
 
 namespace Buzzer {

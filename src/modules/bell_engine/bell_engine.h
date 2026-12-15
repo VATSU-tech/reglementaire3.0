@@ -20,5 +20,6 @@ bool requestManual(
     uint8_t sectionMask,
     Schedule::BellPattern pattern = Schedule::BellPattern::Short,
     const char* source = "bouton", bool simulate = false);
+bool requestStop(const char* source = "web");
 void requestEmergency(const char* source = "bouton");
 }  // namespace BellEngine

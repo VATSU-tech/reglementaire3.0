@@ -55,7 +55,8 @@ Schedule::Snapshot rollbackPlan = {};
 
 constexpr uint32_t inactivityMs = Settings::Ui::inactivityTimeoutMs;
 const char* mainItems[] = {
-    "Mode du jour", "Sonnerie manuelle", "Test", "Infos systeme", "Verrouillage"};
+    "Mode du jour", "Sonnerie manuelle", "Arret general", "Test",
+    "Infos systeme", "Verrouillage"};
 const char* sectionNames[] = {"Maternelle", "Primaire", "Secondaire"};
 const char* scopeNames[] = {
     "Maternelle", "Primaire", "Secondaire", "Plusieurs", "Toute l'ecole"};
@@ -177,7 +178,7 @@ void openMenu() {
   menuIndex = 0;
   lastActivity = millis();
   Display::setLocked(menuLocked);
-  Display::showList("MENU", mainItems, 5, menuIndex,
+  Display::showList("MENU", mainItems, 6, menuIndex,
                     "P/N NAV  OK OUVRIR");
 }
 
@@ -320,7 +321,7 @@ void finishCodeEntry() {
 void renderCurrentState() {
   switch (state) {
     case State::Main:
-      Display::showList("MENU", mainItems, 5, menuIndex,
+      Display::showList("MENU", mainItems, 6, menuIndex,
                         "P/N NAV  OK OUVRIR");
       break;
     case State::ModeScope: renderScope(); break;
@@ -495,18 +496,24 @@ void update() {
     }
     if (state == State::Main) {
       if (event.id == Buttons::Id::Previous) {
-        menuIndex = static_cast<uint8_t>((menuIndex + 4) % 5);
+        menuIndex = static_cast<uint8_t>((menuIndex + 5) % 6);
       } else if (event.id == Buttons::Id::Next) {
-        menuIndex = static_cast<uint8_t>((menuIndex + 1) % 5);
+        menuIndex = static_cast<uint8_t>((menuIndex + 1) % 6);
       } else if (event.id == Buttons::Id::Ok) {
         if (menuIndex == 0) beginScope(State::ModeChoice);
         else if (menuIndex == 1) beginScope(State::Manual);
         else if (menuIndex == 2) {
-          BellEngine::requestManual(7, Schedule::BellPattern::Short,
-                                    "bouton", true);
-          Buzzer::play(Buzzer::Pattern::BellDouble);
-          state = State::Test;
+          if (BellEngine::requestStop("bouton")) closeMenu(false);
+          else Buzzer::play(Buzzer::Pattern::Error);
         } else if (menuIndex == 3) {
+          if (BellEngine::requestManual(7, Schedule::BellPattern::Short,
+                                        "bouton", true)) {
+            Buzzer::play(Buzzer::Pattern::BellDouble);
+            state = State::Test;
+          } else {
+            Buzzer::play(Buzzer::Pattern::Error);
+          }
+        } else if (menuIndex == 4) {
           state = State::Infos;
           infoIndex = 0;
         } else {

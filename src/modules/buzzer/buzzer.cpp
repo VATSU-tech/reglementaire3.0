@@ -45,7 +45,8 @@ void play(Pattern pattern) {
       Settings::Bell::emergencyRelayMs,
       Settings::Bell::manualCooldownMs,
       Settings::Bell::toggleCommandMs,
-      Settings::Bell::toggleRelaySection};
+      Settings::Bell::toggleRelayMask,
+      Settings::Bell::stopRelaySection};
   DeviceSettings::getBellTimings(timings);
   xSemaphoreTake(buzzerMutex, portMAX_DELAY);
   stepCount = 0;
@@ -100,6 +101,17 @@ void play(Pattern pattern) {
   } else {
     noTone(Pins::buzzer);
   }
+  xSemaphoreGive(buzzerMutex);
+}
+
+void stop() {
+  if (buzzerMutex == nullptr) return;
+  xSemaphoreTake(buzzerMutex, portMAX_DELAY);
+  playing = false;
+  stepCount = 0;
+  stepIndex = 0;
+  noTone(Pins::buzzer);
+  digitalWrite(Pins::buzzer, LOW);
   xSemaphoreGive(buzzerMutex);
 }
 

@@ -13,7 +13,7 @@ namespace {
 constexpr char preferencesNamespace[] = "bellcfg";
 constexpr char timingsKey[] = "timings";
 constexpr uint32_t storedConfigMagic = 0x42454C4CUL;
-constexpr uint16_t storedConfigVersion = 2;
+constexpr uint16_t storedConfigVersion = 3;
 
 struct StoredBellTimings {
   uint32_t magic;
@@ -34,8 +34,24 @@ struct StoredBellTimingsV1 {
   uint32_t manualCooldownMs;
 };
 
+struct StoredBellTimingsV2 {
+  uint32_t magic;
+  uint16_t version;
+  uint16_t reserved;
+  uint32_t shortRelayMs;
+  uint32_t longRelayMs;
+  uint32_t doublePulseMs;
+  uint32_t doublePauseMs;
+  uint32_t emergencyRelayMs;
+  uint32_t manualCooldownMs;
+  uint32_t toggleCommandMs;
+  uint8_t toggleRelaySection;
+};
+
 static_assert(sizeof(StoredBellTimingsV1) == 32,
               "Le format NVS historique doit rester de taille fixe.");
+static_assert(sizeof(StoredBellTimingsV2) == 40,
+              "Le format NVS v2 doit rester de taille fixe.");
 static_assert(sizeof(StoredBellTimings) == 40,
               "Le format NVS doit rester de taille fixe.");
 
@@ -47,7 +63,8 @@ constexpr DeviceSettings::BellTimings defaultTimings = {
     Settings::Bell::emergencyRelayMs,
     Settings::Bell::manualCooldownMs,
     Settings::Bell::toggleCommandMs,
-    Settings::Bell::toggleRelaySection};
+    Settings::Bell::toggleRelayMask,
+    Settings::Bell::stopRelaySection};
 
 constexpr DeviceSettings::BellTimingLimits timingLimits = {
     100, 10000, 100, 30000, 100, 5000, 50, 5000, 500, 30000, 250, 60000,
@@ -78,8 +95,12 @@ bool validate(const DeviceSettings::BellTimings& timings) {
                  timingLimits.manualCooldownMaxMs) &&
          inRange(timings.toggleCommandMs, timingLimits.toggleCommandMinMs,
                  timingLimits.toggleCommandMaxMs) &&
-         (timings.toggleRelaySection < 3 ||
-          timings.toggleRelaySection == UINT8_MAX);
+         timings.toggleRelayMask <= 7 &&
+         (timings.stopRelaySection < 3 ||
+          timings.stopRelaySection == UINT8_MAX) &&
+         (timings.stopRelaySection == UINT8_MAX ||
+          (timings.toggleRelayMask &
+           static_cast<uint8_t>(1U << timings.stopRelaySection)) == 0);
 }
 }  // namespace
 
@@ -104,6 +125,36 @@ void begin() {
       if (bytes == sizeof(stored) && stored.magic == storedConfigMagic &&
           stored.version == storedConfigVersion && validate(stored.timings)) {
         activeTimings = stored.timings;
+      } else if (bytes == sizeof(stored) &&
+                 stored.magic == storedConfigMagic && stored.version == 2) {
+        StoredBellTimingsV2 previous = {};
+        memcpy(&previous, &stored, sizeof(previous));
+        if (previous.toggleCommandMs >= timingLimits.toggleCommandMinMs &&
+            previous.toggleCommandMs <= timingLimits.toggleCommandMaxMs &&
+            (previous.toggleRelaySection < 3 ||
+             previous.toggleRelaySection == UINT8_MAX)) {
+          BellTimings migrated = defaultTimings;
+          migrated.shortRelayMs = previous.shortRelayMs;
+          migrated.longRelayMs = previous.longRelayMs;
+          migrated.doublePulseMs = previous.doublePulseMs;
+          migrated.doublePauseMs = previous.doublePauseMs;
+          migrated.emergencyRelayMs = previous.emergencyRelayMs;
+          migrated.manualCooldownMs = previous.manualCooldownMs;
+          migrated.toggleCommandMs = previous.toggleCommandMs;
+          migrated.toggleRelayMask =
+              previous.toggleRelaySection < 3
+                  ? static_cast<uint8_t>(1U << previous.toggleRelaySection)
+                  : 0;
+          if (validate(migrated)) {
+            activeTimings = migrated;
+          } else {
+            Logger::add("configuration",
+                        "Valeurs NVS v2 hors limites; valeurs par defaut utilisees");
+          }
+        } else {
+          Logger::add("configuration",
+                      "Ancien format NVS v2 invalide; valeurs par defaut utilisees");
+        }
       } else {
         Logger::add("configuration",
                     "Reglages de sonnerie NVS invalides; valeurs par defaut utilisees");
@@ -114,12 +165,19 @@ void begin() {
                                                 sizeof(previous));
       if (bytes == sizeof(previous) && previous.magic == storedConfigMagic &&
           previous.version == 1) {
-        activeTimings.shortRelayMs = previous.shortRelayMs;
-        activeTimings.longRelayMs = previous.longRelayMs;
-        activeTimings.doublePulseMs = previous.doublePulseMs;
-        activeTimings.doublePauseMs = previous.doublePauseMs;
-        activeTimings.emergencyRelayMs = previous.emergencyRelayMs;
-        activeTimings.manualCooldownMs = previous.manualCooldownMs;
+        BellTimings migrated = defaultTimings;
+        migrated.shortRelayMs = previous.shortRelayMs;
+        migrated.longRelayMs = previous.longRelayMs;
+        migrated.doublePulseMs = previous.doublePulseMs;
+        migrated.doublePauseMs = previous.doublePauseMs;
+        migrated.emergencyRelayMs = previous.emergencyRelayMs;
+        migrated.manualCooldownMs = previous.manualCooldownMs;
+        if (validate(migrated)) {
+          activeTimings = migrated;
+        } else {
+          Logger::add("configuration",
+                      "Valeurs NVS v1 hors limites; valeurs par defaut utilisees");
+        }
       } else {
         Logger::add("configuration",
                     "Ancien format NVS invalide; valeurs par defaut utilisees");

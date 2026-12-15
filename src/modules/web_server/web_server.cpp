@@ -502,7 +502,8 @@ void configureApi() {
               values["emergencyRelayMs"] = timings.emergencyRelayMs;
               values["manualCooldownMs"] = timings.manualCooldownMs;
               values["toggleCommandMs"] = timings.toggleCommandMs;
-              values["toggleRelaySection"] = timings.toggleRelaySection;
+              values["toggleRelayMask"] = timings.toggleRelayMask;
+              values["stopRelaySection"] = timings.stopRelaySection;
               JsonObject bounds = document.createNestedObject("limits");
               bounds["shortRelayMsMin"] = limits.shortRelayMinMs;
               bounds["shortRelayMsMax"] = limits.shortRelayMaxMs;
@@ -540,18 +541,20 @@ void configureApi() {
             return;
           }
         }
-        if (!input["toggleRelaySection"].is<int>()) {
+        if (!input["toggleRelayMask"].is<int>() ||
+            !input["stopRelaySection"].is<int>()) {
           request->send(400, "application/json",
-                        "{\"ok\":false,\"error\":\"Choisissez un relais valide pour le mode toggle\"}");
+                        "{\"ok\":false,\"error\":\"Configuration des relais invalide\"}");
           return;
         }
-        const int toggleRelaySection =
-            input["toggleRelaySection"].as<int>();
-        if (toggleRelaySection != UINT8_MAX &&
-            (toggleRelaySection < 0 ||
-             toggleRelaySection >= Schedule::sectionCount)) {
+        const int toggleRelayMask = input["toggleRelayMask"].as<int>();
+        const int stopRelaySection = input["stopRelaySection"].as<int>();
+        if (toggleRelayMask < 0 || toggleRelayMask > 7 ||
+            (stopRelaySection != UINT8_MAX &&
+             (stopRelaySection < 0 ||
+              stopRelaySection >= Schedule::sectionCount))) {
           request->send(400, "application/json",
-                        "{\"ok\":false,\"error\":\"Choisissez un relais valide pour le mode toggle\"}");
+                        "{\"ok\":false,\"error\":\"Choisissez des relais valides pour la bascule et l'arrêt\"}");
           return;
         }
         DeviceSettings::BellTimings timings = {
@@ -562,10 +565,11 @@ void configureApi() {
             input["emergencyRelayMs"].as<uint32_t>(),
             input["manualCooldownMs"].as<uint32_t>(),
             input["toggleCommandMs"].as<uint32_t>(),
-            static_cast<uint8_t>(toggleRelaySection)};
+            static_cast<uint8_t>(toggleRelayMask),
+            static_cast<uint8_t>(stopRelaySection)};
         if (!DeviceSettings::isValid(timings)) {
           request->send(400, "application/json",
-                        "{\"ok\":false,\"error\":\"Une duree est hors limites; consultez les valeurs min/max du formulaire\"}");
+                        "{\"ok\":false,\"error\":\"Durées invalides ou le relais Arrêt est également configuré en bascule\"}");
           return;
         }
         if (!DeviceSettings::setBellTimings(timings)) {
@@ -1028,6 +1032,23 @@ void configureApi() {
   testHandler->setMethod(HTTP_POST);
   testHandler->setMaxContentLength(64);
   server.addHandler(testHandler);
+
+  auto* stopHandler = new AsyncCallbackJsonWebHandler(
+      "/api/arret",
+      [](AsyncWebServerRequest* request, JsonVariant&) {
+        if (!authenticated(request)) {
+          request->send(401, "application/json",
+                        "{\"ok\":false,\"error\":\"Authentification requise\"}");
+          return;
+        }
+        JsonDocument output;
+        output["ok"] = true;
+        output["stopped"] = BellEngine::requestStop("web");
+        sendJson(request, output);
+      });
+  stopHandler->setMethod(HTTP_POST);
+  stopHandler->setMaxContentLength(64);
+  server.addHandler(stopHandler);
 
   auto* emergencyHandler = new AsyncCallbackJsonWebHandler(
       "/api/urgence",

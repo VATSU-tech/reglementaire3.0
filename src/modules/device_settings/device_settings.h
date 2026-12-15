@@ -11,7 +11,8 @@ struct BellTimings {
   uint32_t emergencyRelayMs;   // Durée d'activation des relais pendant une urgence.
   uint32_t manualCooldownMs;   // Délai minimal entre deux commandes manuelles.
   uint32_t toggleCommandMs;    // Durée d'une impulsion de commande pour un relais toggle.
-  uint8_t toggleRelaySection;  // Institution du relais toggle, ou 255 si aucun relais toggle.
+  uint8_t toggleRelayMask;     // Bits des relais configurés en toggle, un bit par institution.
+  uint8_t stopRelaySection;    // Relais momentané du bouton Arrêt général, ou 255 si absent.
 };
 
 struct BellTimingLimits {
