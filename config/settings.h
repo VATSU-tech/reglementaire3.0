@@ -46,6 +46,12 @@ constexpr uint16_t doubleFrequencyHz = 1300;
 constexpr uint16_t emergencyHighFrequencyHz = 1900;
 // Fréquence basse alternée dans le motif sonore d'urgence, en hertz.
 constexpr uint16_t emergencyLowFrequencyHz = 700;
+// Fréquence du bref signal sonore périodique signalant une anomalie, en hertz.
+constexpr uint16_t warningFrequencyHz = 750;
+// Durée du bref signal sonore d'alerte, en millisecondes.
+constexpr uint16_t warningDurationMs = 65;
+// Intervalle minimal entre les signaux sonores d'alerte non urgents, en millisecondes.
+constexpr uint32_t warningIntervalMs = 60000;
 // Durée de chaque bip du motif sonore d'urgence, en millisecondes.
 constexpr uint16_t emergencyToneMs = 180;
 // Silence entre les bips du motif sonore d'urgence, en millisecondes.
@@ -92,8 +98,16 @@ constexpr uint32_t refreshIntervalMs = 250;
 }  // namespace Rtc
 
 namespace Led {
-// Intervalle entre les changements d'état de la LED de mode spécial, en millisecondes.
+// Intervalle de clignotement de la LED jaune en présence d'une alerte, en millisecondes.
 constexpr uint32_t blinkIntervalMs = 500;
+// Intervalle de clignotement de la LED jaune pour un mode spécial, en millisecondes.
+constexpr uint32_t specialModeBlinkIntervalMs = 1000;
+// Intervalle de clignotement de la LED bleue en mode point d'accès, en millisecondes.
+constexpr uint32_t accessPointBlinkIntervalMs = 700;
+// Écart RTC maximal toléré depuis le démarrage avant de signaler une dérive, en secondes.
+constexpr uint32_t rtcDriftWarningSeconds = 120;
+// Période entre deux recalculs des indicateurs de santé, en millisecondes.
+constexpr uint32_t healthRefreshIntervalMs = 1000;
 }  // namespace Led
 
 namespace Logger {
