@@ -221,7 +221,7 @@ function eventRow(event, index, modeId) {
   const days = Number(event.days ?? 127);
   return `<article class="event-row" data-event-index="${index}" data-mode-id="${escapeHtml(modeId)}">
     <label class="event-enabled"><input data-field="enabled" type="checkbox" ${event.enabled ? "checked" : ""}> Actif</label>
-    <label>Heure<input data-field="time" type="time" value="${escapeHtml(event.time || "08:00")}" required></label>
+    <label>Heure<input data-field="time" type="time" value="${escapeHtml(event.time || "23:00")}" required></label>
     <label class="event-label">Nom de la sonnerie
       <input data-field="label" type="text" maxlength="${limits.labelCharacters}" value="${escapeHtml(event.label || "")}" placeholder="Ex. Récréation">
     </label>
@@ -865,7 +865,7 @@ async function loadBellSettings() {
   const form = $("#bellTimingForm");
   for (const input of form.querySelectorAll("[data-bell-timing]")) {
     const key = input.dataset.bellTiming;
-    if (key === "toggleRelaySection") {
+    if (key === "stopRelaySection") {
       input.value = String(response.timings?.[key] ?? 255);
       continue;
     }
@@ -878,6 +878,10 @@ async function loadBellSettings() {
     input.value = (milliseconds / 1000).toFixed(2);
     input.min = (minimum / 1000).toString();
     input.max = (maximum / 1000).toString();
+  }
+  const toggleMask = Number(response.timings?.toggleRelayMask || 0);
+  for (const input of document.querySelectorAll(".toggle-relay-choice")) {
+    input.checked = (toggleMask & (1 << Number(input.value))) !== 0;
   }
   $("#bellTimingStatus").textContent =
     "Réglages conservés sur l’appareil; ils s’appliqueront à la prochaine sonnerie.";
@@ -1272,6 +1276,27 @@ $("#manualBellForm").addEventListener("submit", async (event) => {
   }
 });
 
+$("#stopBells").addEventListener("click", async (event) => {
+  const button = event.currentTarget;
+  button.disabled = true;
+  $("#stopBellsStatus").textContent = "Arrêt en cours…";
+  try {
+    const result = await api("/api/arret", {
+      method: "POST",
+      body: "{}"
+    });
+    const message = result.stopped
+      ? "Arrêt envoyé aux sorties actives et aux relais configurés."
+      : "Sorties mises au repos; aucune sonnerie suivie et aucun relais Arrêt dédié.";
+    $("#stopBellsStatus").textContent = message;
+    toast(message);
+  } catch (error) {
+    $("#stopBellsStatus").textContent = error.message;
+  } finally {
+    button.disabled = false;
+  }
+});
+
 $("#journalFilter").addEventListener("input", renderJournal);
 
 $("#syncRtc").addEventListener("click", async () => {
@@ -1376,14 +1401,15 @@ $("#bellTimingForm").addEventListener("submit", async (event) => {
   const timings = {};
   for (const input of form.querySelectorAll("[data-bell-timing]")) {
     const key = input.dataset.bellTiming;
-    if (key === "toggleRelaySection") {
+    if (key === "stopRelaySection") {
       const section = Number(input.value);
       if (![0, 1, 2, 255].includes(section)) {
-        $("#bellTimingError").textContent = "Sélectionnez un relais valide.";
+        $("#bellTimingError").textContent =
+          "Sélectionnez un relais valide pour l’arrêt général.";
         input.focus();
         return;
       }
-      timings.toggleRelaySection = section;
+      timings.stopRelaySection = section;
       continue;
     }
     const seconds = Number(input.value);
@@ -1396,6 +1422,15 @@ $("#bellTimingForm").addEventListener("submit", async (event) => {
       return;
     }
     timings[key] = Math.round(seconds * 1000);
+  }
+  timings.toggleRelayMask = [...document.querySelectorAll(".toggle-relay-choice:checked")]
+    .reduce((mask, input) => mask | (1 << Number(input.value)), 0);
+  if (timings.stopRelaySection !== 255 &&
+      (timings.toggleRelayMask & (1 << timings.stopRelaySection)) !== 0) {
+    $("#bellTimingError").textContent =
+      "Le relais dédié à l’arrêt doit rester en mode commande maintenue.";
+    $("#stopRelaySection").focus();
+    return;
   }
 
   $("#bellTimingError").textContent = "";

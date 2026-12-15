@@ -212,6 +212,10 @@
           </label>
           <button class="primary" type="submit">Déclencher la sonnerie</button>
         </form>
+        <div class="manual-stop-action">
+          <button id="stopBells" class="danger-button" type="button">Arrêt général</button>
+          <p id="stopBellsStatus" role="status" aria-live="polite"></p>
+        </div>
       </section>
     </section>
 
@@ -266,8 +270,8 @@
       </div>
       <section class="settings-panel">
         <h3>Durées des sonneries</h3>
-        <p>Les durées sont conservées sur l’ESP32 et s’appliquent aux prochaines sonneries. Pour un appareil à bouton bascule, choisissez son relais : l’ESP32 enverra une impulsion de départ puis une impulsion d’arrêt; les autres relais resteront à commande maintenue.</p>
-        <p class="warning-banner" role="note">L’état interne d’un appareil toggle n’est pas mesuré. Évitez son bouton d’origine en parallèle; après un redémarrage pendant une sonnerie, vérifiez son état avant la prochaine commande.</p>
+        <!-- <p>Les durées sont conservées sur l’ESP32 et s’appliquent aux prochaines sonneries. Configurez chaque relais en maintien ou en bascule indépendamment. Une bascule reçoit des impulsions de départ et d’arrêt; l’Arrêt général coupe les relais maintenus, arrête les bascules suivies comme actives et peut déclencher le relais dédié choisi.</p> -->
+        <!-- <p class="warning-banner" role="note">L’état interne d’un appareil toggle n’est pas mesuré. Évitez son bouton d’origine en parallèle; après un redémarrage pendant une sonnerie, vérifiez son état avant la prochaine commande.</p> -->
         <p id="bellTimingStatus" class="rtc-detail" aria-live="polite">Chargement des réglages…</p>
         <form id="bellTimingForm" class="settings-form bell-timing-form">
           <label>Sonnerie courte — durée (secondes)
@@ -294,18 +298,25 @@
             <input id="manualCooldownSeconds" data-bell-timing="manualCooldownMs"
                    type="number" min="0.25" max="60" step="0.05" required>
           </label>
-          <label>Relais commandé en mode bascule
-            <select id="toggleRelaySection" data-bell-timing="toggleRelaySection">
-              <option value="255">Aucun (commande maintenue)</option>
+          <fieldset id="toggleRelayChoices" class="toggle-relay-options">
+            <legend>Relais configurés en mode bascule</legend>
+            <label><input class="toggle-relay-choice" type="checkbox" value="0"> Maternelle</label>
+            <label><input class="toggle-relay-choice" type="checkbox" value="1"> Primaire</label>
+            <label><input class="toggle-relay-choice" type="checkbox" value="2"> Secondaire</label>
+          </fieldset>
+          <label>Durée d’une impulsion de commande toggle (secondes)
+            <input id="toggleCommandSeconds" data-bell-timing="toggleCommandMs"
+                   type="number" min="0.05" max="1" step="0.05" required>
+          </label>
+          <label>Relais du bouton Arrêt général
+            <select id="stopRelaySection" data-bell-timing="stopRelaySection">
+              <option value="255">Aucun relais dédié</option>
               <option value="0">Maternelle</option>
               <option value="1">Primaire</option>
               <option value="2">Secondaire</option>
             </select>
           </label>
-          <label>Durée d’une impulsion de commande toggle (secondes)
-            <input id="toggleCommandSeconds" data-bell-timing="toggleCommandMs"
-                   type="number" min="0.05" max="1" step="0.05" required>
-          </label>
+          <p class="form-help">Le relais dédié à l’arrêt doit rester décoché dans les relais en mode bascule.</p>
           <button class="primary" type="submit">Enregistrer les durées</button>
         </form>
         <p id="bellTimingError" class="auth-error" role="alert"></p>
