@@ -9,6 +9,7 @@ bool begin();
 bool update();
 bool isAvailable();
 bool hasLowBattery();
+bool hasDrifted();
 DateTime now();
 bool setDateTime(const DateTime& value, const char* source = "web");
 bool setLocalDateTime(const char* date, const char* time,

@@ -12,9 +12,13 @@ namespace {
 RTC_DS3231 clockDevice;
 bool available = false;
 bool lowBattery = false;
+bool clockDrifted = false;
 DateTime cachedTime(2000, 1, 1, 0, 0, 0);
 DateTime lastSet(2000, 1, 1, 0, 0, 0);
 uint32_t lastRead = 0;
+uint32_t driftLastMillis = 0;
+uint64_t driftElapsedMillis = 0;
+uint32_t driftReferenceEpoch = 0;
 uint32_t changeRevision = 0;
 bool lastSetAvailable = false;
 char lastSource[24] = "";
@@ -48,6 +52,10 @@ bool applyDateTime(const DateTime& value, const char* source) {
   clockDevice.adjust(value);
   cachedTime = value;
   lastRead = millis();
+  driftLastMillis = lastRead;
+  driftElapsedMillis = 0;
+  driftReferenceEpoch = value.unixtime();
+  clockDrifted = false;
   lowBattery = false;
   lastSet = value;
   lastSetAvailable = true;
@@ -67,7 +75,14 @@ bool begin() {
   if (!available) return false;
   lowBattery = clockDevice.lostPower();
   cachedTime = clockDevice.now();
-  if (lowBattery) clockDevice.adjust(DateTime(F(__DATE__), F(__TIME__)));
+  if (lowBattery) {
+    clockDevice.adjust(DateTime(F(__DATE__), F(__TIME__)));
+    cachedTime = clockDevice.now();
+  }
+  driftLastMillis = millis();
+  driftElapsedMillis = 0;
+  driftReferenceEpoch = cachedTime.unixtime();
+  clockDrifted = false;
   return true;
 }
 
@@ -83,6 +98,19 @@ bool update() {
   lastRead = millis();
   cachedTime = clockDevice.now();
   lowBattery = clockDevice.lostPower();
+  const uint32_t driftCheckMillis = millis();
+  driftElapsedMillis +=
+      static_cast<uint32_t>(driftCheckMillis - driftLastMillis);
+  driftLastMillis = driftCheckMillis;
+  const uint64_t elapsedSeconds = driftElapsedMillis / 1000U;
+  const int64_t expectedEpoch =
+      static_cast<int64_t>(driftReferenceEpoch) +
+      static_cast<int64_t>(elapsedSeconds);
+  int64_t drift = static_cast<int64_t>(cachedTime.unixtime()) - expectedEpoch;
+  if (drift < 0) drift = -drift;
+  if (drift > Settings::Led::rtcDriftWarningSeconds) {
+    clockDrifted = true;
+  }
   xSemaphoreGive(clockMutex);
   return true;
 }
@@ -101,6 +129,14 @@ bool hasLowBattery() {
   const bool low = lowBattery;
   xSemaphoreGive(clockMutex);
   return low;
+}
+
+bool hasDrifted() {
+  if (clockMutex == nullptr) return true;
+  xSemaphoreTake(clockMutex, portMAX_DELAY);
+  const bool drifted = clockDrifted;
+  xSemaphoreGive(clockMutex);
+  return drifted;
 }
 
 DateTime now() {
